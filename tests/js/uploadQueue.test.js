@@ -222,7 +222,7 @@ describe("drag and drop", () => {
   };
 
   beforeEach(() => {
-    document.body.insertAdjacentHTML("beforeend", '<button id="upload-file-button">');
+    globalThis.openUploadWindow = vi.fn();
   });
 
   it("keeps the structure of the folders", async () => {
@@ -256,10 +256,8 @@ describe("drag and drop", () => {
 
   it("opens the upload window before reading the files", async () => {
     mockServer();
-    const opened = vi.fn();
-    document.getElementById("upload-file-button").onclick = opened;
-    const run = drop([fileEntry("/a")]);
-    expect(opened).toHaveBeenCalledTimes(1);
+    const run = drop([fileEntry("/a")], "/dest");
+    expect(openUploadWindow).toHaveBeenCalledExactlyOnceWith("/dest");
     await run;
   });
 

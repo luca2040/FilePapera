@@ -1,108 +1,111 @@
-// Reloads the main ui, fetching from server
+// Start of the page and reactions to the global events
+
+// Identifies the last refresh that was started
+let currentRefresh = 0;
+
+// The folder that the last refresh was for, null for the "not found" page
+let currentPath = null;
+
+// Updates the whole page with the current state of the server
 async function reloadFilesRequest() {
-  filepath = checkPath();
+  const refresh = ++currentRefresh;
+  const notFound = isNotFoundPage();
+  const path = notFound ? "/" : getPagePath();
+  currentPath = notFound ? null : path;
 
-  const urlParams = new URLSearchParams(window.location.search);
-  const isNotFoundInURL = urlParams.get("notfound", "false") === "true";
+  // The page may already be changing again: an old answer must not overwrite a newer one
+  const isOld = () => refresh !== currentRefresh;
 
-  let pageNotFound = true;
-  let fileListJson = [];
+  try {
+    const [folder, treeFolders] = await Promise.all([
+      notFound ? { not_found: true } : loadFileList(path),
+      loadTreeFolders(path),
+    ]);
+    if (isOld()) return;
 
-  if (!isNotFoundInURL) {
-    fileListJson = await loadFileList(filepath);
-    pageNotFound = "not_found" in fileListJson;
+    if (folder.not_found) {
+      displayNotFound();
+      displayFolderTree("/", []);
+    } else {
+      displayFiles(path, folder.files);
+      displayFolderTree(path, treeFolders);
+    }
+    makeDropTarget(document.getElementById("main-total-div"), path, {
+      accepts: isFileDrag,
+    });
+
+    // Can take longer if there are many files, so don't make the rest wait for it
+    const storage = await getStorage();
+    if (!isOld()) displayStorage(storage);
+  } catch (error) {
+    if (!isOld()) showError(error);
   }
-
-  reloadFiles(fileListJson, filepath, pageNotFound);
-  uploadButtons(filepath);
-
-  if (pageNotFound) {
-    const nodesGroup = document.getElementById("main-node-group");
-    nodesGroup.innerHTML = "";
-    await loadFolderStructure(nodesGroup, ["/"], 0);
-  } else {
-    let subPaths = getSubPaths(filepath);
-    subPaths = ["/"].concat(subPaths);
-    const nodesGroup = document.getElementById("main-node-group");
-    nodesGroup.innerHTML = "";
-    await loadFolderStructure(nodesGroup, subPaths, 0);
-  }
-
-  await set_usage_bar();
-
-  tree_auto_scroll();
 }
 
-// Initial load of the file list
-document.addEventListener("DOMContentLoaded", function () {
+function onDeleteKey(event) {
+  const isTyping = event.target.closest?.("input, textarea");
+  const elements = getSelectedElements();
+  if (isTyping || isModalOpen() || elements.length === 0) return;
+
+  openDeleteModal(TRANSLATIONS.delete_label, elements);
+}
+
+document.addEventListener("DOMContentLoaded", () => {
   reloadFilesRequest();
+
+  document.getElementById("upload-file-button").onclick = () =>
+    openUploadWindow(getPagePath());
+  document.getElementById("create-folder-button").onclick = openCreateFolderModal;
+
+  for (const type of ["file", "folder"]) {
+    document.getElementById(`${type}-selection-input-button`).onclick = () =>
+      document.getElementById(`${type}-selection-input`).click();
+  }
+
+  document.querySelector(".tree").addEventListener("scroll", scrollTree);
 });
 
-// What to do when pressing keys. Used for the delete key
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Delete") {
-    const selectedPaths = getSelectedElementsPaths();
+  if (event.key === "Delete") onDeleteKey(event);
+});
 
-    const modal = document.getElementById("delete-file-modal");
-    const modalTitle = document.getElementById("delete-file-title");
-    const closeButton = document.getElementById("delete-file-close");
-    const saveButton = document.getElementById("delete-file-save");
-    const cancelButton = document.getElementById("delete-file-cancel");
-    const deleteName = document.getElementById("delete-file-name");
+document.addEventListener("click", (event) => {
+  const { target } = event;
 
-    modalTitle.innerHTML = TRANSLATIONS.delete_label;
-    deleteName.innerHTML = "";
+  // The background of a window, or one of its close buttons
+  if (target.matches(".modal-background") || target.closest("[data-close-modal]")) {
+    closeModal();
+  }
+  if (!target.closest(".sidebar, .menu-btn")) closeSidebar();
+  closeDropdowns();
 
-    cancelButton.style.display = "inline-block";
-
-    selectedPaths.forEach(([path, name], index) => {
-      nameTag = document.createElement("div");
-      nameTag.classList = "file-container modal-upload no-text-select";
-
-      nameTag.innerHTML = name;
-
-      deleteName.appendChild(nameTag);
-    });
-
-    const closeModal = () => {
-      toggleLinkAttribute("modalOpen", false);
-      modal.style.display = "none";
-    };
-
-    modal.onclick = (event) => {
-      if (event.target === modal) closeModal();
-    };
-    closeButton.onclick = () => {
-      closeModal();
-    };
-    cancelButton.onclick = () => {
-      closeModal();
-    };
-
-    saveButton.onclick = async () => {
-      selectedPaths.forEach(async ([path, name], index) => {
-        await deleteElement(path);
-      });
-
-      closeModal();
-      reloadFilesRequest();
-    };
-
-    toggleLinkAttribute("modalOpen", true);
-    modal.style.display = "flex";
+  const isSelecting = event.shiftKey || event.ctrlKey || event.metaKey;
+  if (!target.closest(".file-container, .modal-background") && !isSelecting) {
+    deselectAll();
   }
 });
 
-// When user navigates in browser
-window.onpopstate = () => {
-  reloadFilesRequest();
+document.addEventListener("dragstart", (event) => {
+  const row = event.target;
+  if (!row.matches?.("#all-files-container .file-container")) return;
 
-  // so you can close modals when you press return
-  const urlParams = new URLSearchParams(window.location.search);
-  if (!urlParams.has("modalOpen")) {
-    const modals = document.querySelectorAll(".modal-background");
-    modals.forEach((modal) => {
-      modal.style.display = "none";
-    });
+  if (!isSelected(row)) {
+    deselectAll();
+    row.toggleAttribute("selected", true);
   }
-};
+
+  const image = createDragImage(row);
+  event.dataTransfer.setDragImage(image, 0, 0);
+  setTimeout(() => image.remove(), 0);
+});
+
+window.addEventListener("resize", () => {
+  closeDropdowns();
+  if (window.innerWidth >= 768) closeSidebar();
+});
+
+// When the user goes back or forward in the browser
+window.addEventListener("popstate", () => {
+  hideModals();
+  if (isNotFoundPage() || getPagePath() !== currentPath) reloadFilesRequest();
+});

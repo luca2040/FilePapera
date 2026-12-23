@@ -90,8 +90,3 @@ const MD_LANGUAGES = [
   { lang: "xml", ext: ["xml"] },
   { lang: "yaml", ext: ["yml", "yaml"] },
 ];
-
-// Define limits for viewing files
-const MAX_TEXT_FILE_SIZE = 1 * 1024 * 1024; // 1 MB
-const MAX_IMAGE_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
-const MAX_PDF_FILE_SIZE = 500 * 1024 * 1024; // 0.5 GB

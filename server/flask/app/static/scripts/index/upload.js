@@ -401,7 +401,7 @@ async function uploadFilesFromDragEvent(event, filepath) {
     item.webkitGetAsEntry()
   ).filter((entry) => entry);
 
-  document.getElementById("upload-file-button").click();
+  openUploadWindow(filepath);
 
   let files;
   try {
