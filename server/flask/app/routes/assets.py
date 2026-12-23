@@ -15,9 +15,12 @@ def compile_assets(app):
     assets = Environment(app)
     assets.directory = os.path.abspath(static_dir)
     assets.url = "/static"
-    assets.manifest = "file"
-    assets.cache = True
-    assets.auto_build = True
+    # They are kept in files that break when many requests use them at once. Without them
+    # the version is read from the bundle itself
+    assets.manifest = False
+    assets.cache = False
+    # The files of the image never change, so there is no need to check them
+    assets.auto_build = os.environ.get("ENV") == "development"
     # Hash-version the bundle URLs so the browser gets a fresh URL after a rebuild
     assets.version = "hash"
 

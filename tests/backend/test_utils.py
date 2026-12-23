@@ -2,7 +2,9 @@ import io
 import os
 from pathlib import Path
 
-from app.utils.FilenameEncoder import FilenameEncoder
+import pytest
+
+from app.utils.filenames import decode_name, encode_name
 from app.utils.Translations import Translations
 
 
@@ -14,54 +16,32 @@ def _app_dir() -> str:
 
 
 # ---------------------------------------------------------------------------
-# FilenameEncoder
+# File names
 # ---------------------------------------------------------------------------
 
 
-def _encoder(tmp_path):
-    return FilenameEncoder(str(tmp_path))
+@pytest.mark.parametrize(
+    "name, encoded_name",
+    [
+        ("a", "YQ~~"),
+        ("a.txt", "YS50eHQ~"),
+        ("foto (1).jpg", "Zm90byAoMSkuanBn"),
+        ("perché.md", "cGVyY2jDqS5tZA~~"),
+        ("日本語.pdf", "5pel5pys6KqeLnBkZg~~"),
+        ("~~~???>>>", "fn5-Pz8_Pj4-"),
+        ("ÿÿÿ?", "w7_Dv8O_Pw~~"),
+    ],
+)
+def test_names_on_disk_never_change(name, encoded_name):
+    """Files stored by older versions have to stay readable"""
+    assert encode_name(name) == encoded_name
+    assert decode_name(encoded_name) == name
 
 
-def test_encode_decode_roundtrip(tmp_path):
-    enc = _encoder(tmp_path)
-    path = str(tmp_path / "folder" / "my file (1).txt")
-
-    encoded = enc.encode(path)
-    assert encoded.startswith(str(tmp_path) + "/")
-    assert enc.decode(encoded) == path
-
-
-def test_encode_keeps_basepath(tmp_path):
-    enc = _encoder(tmp_path)
-    assert enc.encode(str(tmp_path)) == str(tmp_path)
-
-
-def test_encode_unicode_filenames(tmp_path):
-    enc = _encoder(tmp_path)
-    path = str(tmp_path / "café-ñ.txt")
-    assert enc.decode(enc.encode(path)) == path
-
-
-def test_encode_special_characters(tmp_path):
-    enc = _encoder(tmp_path)
-    path = str(tmp_path / "a+b=c d/e")
-    assert enc.decode(enc.encode(path)) == path
-
-
-def test_encode_windows_separators(tmp_path):
-    enc = _encoder(tmp_path)
-    windows_path = str(tmp_path).replace("/", "\\") + "\\sub\\file.txt"
-    expected = str(tmp_path / "sub" / "file.txt")
-    assert enc.decode(enc.encode(windows_path)) == expected
-
-
-def test_encoded_names_are_safe_for_filenames(tmp_path):
-    enc = _encoder(tmp_path)
-    path = str(tmp_path / "weird/name with spaces+.txt")
-    encoded = enc.encode(path)
-    encoded_name = encoded.rsplit("/", 1)[-1]
-    assert "/" not in encoded_name
-    assert ".." not in encoded_name
+@pytest.mark.parametrize("name", [".partial", ".upload-1.tmp", "notes.txt", "YQ", "_w~~"])
+def test_decode_rejects_names_not_created_by_the_server(name):
+    with pytest.raises(ValueError):
+        decode_name(name)
 
 
 # ---------------------------------------------------------------------------

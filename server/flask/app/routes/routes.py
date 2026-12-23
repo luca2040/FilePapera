@@ -1,12 +1,6 @@
-from flask import (
-    render_template,
-    redirect,
-    send_from_directory,
-    current_app,
-    request,
-    session,
-)
+from flask import redirect, send_from_directory
 
+from app.utils.pages import render_page
 from .auth.auth_utils import login_required
 
 
@@ -17,23 +11,14 @@ def register_routes(app):
         return redirect("/index?notfound=true")
 
     @app.route("/")
-    @login_required()
+    @login_required
     def index():
         return redirect("/index")
 
     @app.route("/index")
-    @login_required()
+    @login_required
     def index_html():
-        translations_obj = current_app.config["TRANSLATIONS_OBJ"]
-        lang = request.args.get(
-            "lang",
-            (
-                session["lang"]
-                if session.get("lang")
-                else current_app.config["DEFAULT_LANG"]
-            ),
-        )
-        return render_template("index.html", translations=translations_obj.get(lang))
+        return render_page("index.html")
 
     @app.route("/favicon.ico")
     def favicon():

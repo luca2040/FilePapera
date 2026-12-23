@@ -3,12 +3,14 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-UPLOAD_FOLDER = os.getenv("UPLOAD_FOLDER")
-COMPLETE_UPLOAD_FOLDER = os.getenv("COMPLETE_UPLOAD_FOLDER")
-MAX_STORAGE = int(os.getenv("MAX_STORAGE"))
+UPLOAD_FOLDER = os.getenv("UPLOAD_FOLDER", "/app/uploads").strip()
+MAX_STORAGE = int(os.environ["MAX_STORAGE"])
 
-FLASK_SECRET_KEY = os.getenv("FLASK_SECRET_KEY")
-USERNAME = os.getenv("USERNAME")
-PASSWORD_HASH = os.getenv("PASSWORD_HASH")
+FLASK_SECRET_KEY = os.environ["FLASK_SECRET_KEY"]
+USERNAME = os.environ["USERNAME"]
+PASSWORD_HASH = os.environ["PASSWORD_HASH"]
 
-DEFAULT_LANG = os.getenv("DEFAULT_LANG")
+DEFAULT_LANG = os.getenv("DEFAULT_LANG", "en")
+
+# Requests coming from other sites are not authenticated
+SESSION_COOKIE_SAMESITE = "Lax"

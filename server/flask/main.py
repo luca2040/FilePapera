@@ -10,4 +10,5 @@ if __name__ == "__main__":
     app.config["TEMPLATES_AUTO_RELOAD"] = True
     # Frontend assets are rebuilt automatically by Flask-Assets (auto_build),
     # so no extra files are needed here to trigger restarts.
-    app.run(debug=True, host="0.0.0.0")
+    # Without evalex: it lets anybody on the network run python code from the error page
+    app.run(debug=True, host="0.0.0.0", use_evalex=False)
