@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import hashlib
 import uuid
@@ -11,16 +12,29 @@ from typing import Optional
 from flask import current_app
 from urllib.parse import unquote_plus
 from contextlib import contextmanager
+from functools import wraps
 
 from .api_utils import check_valid_path
 
 PARTIAL_DIR_NAME = ".partial"
 CHUNK_SIZE_DEFAULT = 5 * 1024 * 1024
 PARTIAL_TTL_SECONDS = 24 * 60 * 60
+UPLOAD_ID_PATTERN = re.compile(r"[0-9a-f]{16}")
 
-# Per-upload locks for concurrent access to metadata/chunks
-_upload_locks: dict[str, threading.Lock] = {}
-_locks_lock = threading.Lock()
+
+class UploadNotFound(Exception):
+    """The upload never existed, expired or was cancelled."""
+
+
+def _not_found_as_404(f):
+    @wraps(f)
+    def decorated_func(*args, **kwargs):
+        try:
+            return f(*args, **kwargs)
+        except UploadNotFound:
+            return {"error": "Upload not found"}, 404
+
+    return decorated_func
 
 
 def _partial_root() -> Path:
@@ -28,6 +42,9 @@ def _partial_root() -> Path:
 
 
 def _upload_dir(upload_id: str) -> Path:
+    # The id comes from the client and becomes part of a path
+    if not isinstance(upload_id, str) or not UPLOAD_ID_PATTERN.fullmatch(upload_id):
+        raise UploadNotFound()
     return _partial_root() / upload_id
 
 
@@ -39,17 +56,16 @@ def _chunk_path(upload_id: str, chunk_index: int) -> Path:
     return _upload_dir(upload_id) / f"chunk_{chunk_index:06d}"
 
 
-def _load_metadata(upload_id: str) -> Optional[dict]:
+def _load_metadata(upload_id: str) -> dict:
     path = _metadata_path(upload_id)
     if not path.exists():
-        return None
+        raise UploadNotFound()
     with open(path, "r") as f:
         return json.load(f)
 
 
 def _save_metadata(upload_id: str, meta: dict, sync: bool = False) -> None:
     path = _metadata_path(upload_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_suffix(f".tmp.{os.getpid()}.{threading.get_ident()}")
     with open(tmp_path, "w") as f:
         json.dump(meta, f)
@@ -61,10 +77,13 @@ def _save_metadata(upload_id: str, meta: dict, sync: bool = False) -> None:
 
 @contextmanager
 def _get_lock(upload_id: str):
-    lock_path = _upload_dir(upload_id)
-    lock_path.mkdir(parents=True, exist_ok=True)
-    lock_file = lock_path / ".lock"
-    with open(lock_file, "w") as f:
+    # Never creates the folder, or requests arriving after a cancel would bring
+    # it back
+    try:
+        lock_file = open(_upload_dir(upload_id) / ".lock", "w")
+    except FileNotFoundError:
+        raise UploadNotFound()
+    with lock_file as f:
         fcntl.flock(f, fcntl.LOCK_EX)  # blocks until acquired, released on close
         try:
             yield
@@ -96,6 +115,7 @@ def initiate_upload(
         "updated_at": time.time(),
     }
 
+    _upload_dir(upload_id).mkdir(parents=True)
     with _get_lock(upload_id):
         _save_metadata(upload_id, meta)
 
@@ -106,12 +126,11 @@ def initiate_upload(
     }
 
 
-def upload_chunk(upload_id: str, chunk_index: int, data: bytes) -> dict:
+@_not_found_as_404
+def upload_chunk(upload_id: str, chunk_index: int, data: bytes) -> tuple[dict, int]:
     with _get_lock(upload_id):
         meta = _load_metadata(upload_id)
 
-    if not meta:
-        return {"error": "Upload not found"}, 404
     if meta["status"] != "in_progress":
         return {"error": f"Upload status is {meta['status']}"}, 400
     if chunk_index < 0 or chunk_index >= meta["total_chunks"]:
@@ -127,26 +146,33 @@ def upload_chunk(upload_id: str, chunk_index: int, data: bytes) -> dict:
             "error": f"Chunk size mismatch: expected {expected_len}, got {len(data)}"
         }, 400
 
-    _upload_dir(upload_id).mkdir(parents=True, exist_ok=True)
-    with open(_chunk_path(upload_id, chunk_index), "wb") as f:
-        f.write(data)
+    # The client may resend a chunk while its first copy is still being handled, so
+    # each copy goes to its own file and the chunk is only counted once
+    chunk_path = _chunk_path(upload_id, chunk_index)
+    tmp_path = chunk_path.with_suffix(f".tmp.{uuid.uuid4().hex}")
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(data)
+        os.replace(tmp_path, chunk_path)
+    except FileNotFoundError:
+        raise UploadNotFound()
 
     with _get_lock(upload_id):
         meta = _load_metadata(upload_id)
-        meta["uploaded_chunks"].append(chunk_index)
-        meta["uploaded_chunks"].sort()
+        if chunk_index not in meta["uploaded_chunks"]:
+            meta["uploaded_chunks"].append(chunk_index)
+            meta["uploaded_chunks"].sort()
         meta["updated_at"] = time.time()
         _save_metadata(upload_id, meta)
 
     return {"chunk_index": chunk_index, "status": "uploaded"}, 200
 
 
-def get_upload_status(upload_id: str) -> dict:
+@_not_found_as_404
+def get_upload_status(upload_id: str) -> tuple[dict, int]:
     with _get_lock(upload_id):
         meta = _load_metadata(upload_id)
 
-    if not meta:
-        return {"error": "Upload not found"}, 404
     return {
         "upload_id": upload_id,
         "filename": meta["filename"],
@@ -163,33 +189,33 @@ def get_upload_status(upload_id: str) -> dict:
     }, 200
 
 
-def upload_complete_route_handler(upload_id: str) -> None:
+@_not_found_as_404
+def upload_complete_route_handler(upload_id: str) -> tuple[dict, int]:
     """Validates and kicks off the merge in the background. Returns immediately."""
 
+    # One lock for check and update, so that concurrent completes start one merge
     with _get_lock(upload_id):
         meta = _load_metadata(upload_id)
 
-    if not meta:
-        return {"error": "Upload not found"}, 404
-    if meta["status"] == "merging":
-        return {"message": "Merge already in progress"}, 202
-    if meta["status"] == "completed":
-        return {
-            "message": "Upload completed",
-            "sha256": meta.get("final_hash"),
-        }, 200
-    if meta["status"] != "in_progress":
-        return {"error": f"Upload status is {meta['status']}"}, 400
-    if len(meta["uploaded_chunks"]) != meta["total_chunks"]:
-        missing = [
-            i for i in range(meta["total_chunks"]) if i not in meta["uploaded_chunks"]
-        ]
-        return {"error": "Missing chunks", "missing_chunks": missing}, 400
+        if meta["status"] == "merging":
+            return {"message": "Merge already in progress"}, 202
+        if meta["status"] == "completed":
+            return {
+                "message": "Upload completed",
+                "sha256": meta.get("final_hash"),
+            }, 200
+        if meta["status"] != "in_progress":
+            return {"error": f"Upload status is {meta['status']}"}, 400
+        if len(meta["uploaded_chunks"]) != meta["total_chunks"]:
+            missing = [
+                i
+                for i in range(meta["total_chunks"])
+                if i not in meta["uploaded_chunks"]
+            ]
+            return {"error": "Missing chunks", "missing_chunks": missing}, 400
 
-    # Flip status immediately so concurrent completes / status polls see "merging"
-    meta["status"] = "merging"
-    meta["updated_at"] = time.time()
-    with _get_lock(upload_id):
+        meta["status"] = "merging"
+        meta["updated_at"] = time.time()
         _save_metadata(upload_id, meta, sync=True)
 
     # Capture the real Flask app object (not the proxy) to build a context in the thread
@@ -217,7 +243,7 @@ def _merge_upload_worker(app, upload_id: str) -> None:
             full_target = enc.encode(full_target)
 
             if check_valid_path(full_target):
-                _cleanup_upload(upload_id)
+                _cleanup_upload_chunks(upload_id)
                 _set_merge_error(upload_id, "Invalid path")
                 return
 
@@ -252,21 +278,24 @@ def _merge_upload_worker(app, upload_id: str) -> None:
                     )
                     return
 
-                # Atomic — other processes/UIs either see nothing, or the complete file.
-                # Never a partially-written one.
-                os.replace(tmp_target, full_target)
+                # Loading the metadata fails if the upload was cancelled during the
+                # merge. Holding the lock means it can't be cancelled past this point.
+                with _get_lock(upload_id):
+                    meta = _load_metadata(upload_id)
+
+                    # Atomic — other processes/UIs either see nothing, or the complete
+                    # file. Never a partially-written one.
+                    os.replace(tmp_target, full_target)
+
+                    meta["status"] = "completed"
+                    meta["final_hash"] = received_hash
+                    meta["updated_at"] = time.time()
+                    _save_metadata(upload_id, meta, sync=True)
 
             except Exception:
                 if os.path.exists(tmp_target):
                     os.remove(tmp_target)
                 raise
-
-            with _get_lock(upload_id):
-                meta = _load_metadata(upload_id)
-                meta["status"] = "completed"
-                meta["final_hash"] = received_hash
-                meta["updated_at"] = time.time()
-                _save_metadata(upload_id, meta, sync=True)
 
             _cleanup_upload_chunks(upload_id)
 
@@ -275,80 +304,23 @@ def _merge_upload_worker(app, upload_id: str) -> None:
 
 
 def _set_merge_error(upload_id: str, error: str, **extra) -> None:
-    with _get_lock(upload_id):
-        meta = _load_metadata(upload_id)
-        if meta:
+    try:
+        with _get_lock(upload_id):
+            meta = _load_metadata(upload_id)
             meta["status"] = "error"
             meta["error"] = error
             meta["error_details"] = extra
             meta["updated_at"] = time.time()
             _save_metadata(upload_id, meta, sync=True)
+    except UploadNotFound:
+        pass  # Cancelled during the merge, there is nobody left to tell
 
 
-@DeprecationWarning
-def complete_upload(upload_id: str) -> dict:
-    """old upload complete function. blocking, streams to target. inefficient"""
+@_not_found_as_404
+def cancel_upload(upload_id: str) -> tuple[dict, int]:
     with _get_lock(upload_id):
-        meta = _load_metadata(upload_id)
-    if not meta:
-        return {"error": "Upload not found"}, 404
-    if meta["status"] != "in_progress":
-        return {"error": f"Upload status is {meta['status']}"}, 400
-    if len(meta["uploaded_chunks"]) != meta["total_chunks"]:
-        missing = [
-            i for i in range(meta["total_chunks"]) if i not in meta["uploaded_chunks"]
-        ]
-        return {"error": "Missing chunks", "missing_chunks": missing}, 400
-
-    enc = current_app.config["FILENAME_ENCODER"]
-    target_path = unquote_plus(meta["target_path"]).lstrip("/")
-    full_target = os.path.join(
-        current_app.config["UPLOAD_FOLDER"], target_path, meta["filename"]
-    )
-    full_target = enc.encode(full_target)
-
-    if check_valid_path(full_target):
+        _load_metadata(upload_id)
         _cleanup_upload(upload_id)
-        return {"error": "Invalid path"}, 403
-
-    os.makedirs(os.path.dirname(full_target), exist_ok=True)
-
-    sha256_hash = hashlib.sha256()
-    with open(full_target, "wb") as out:
-        for i in range(meta["total_chunks"]):
-            chunk_file = _chunk_path(upload_id, i)
-            with open(chunk_file, "rb") as f:
-                while chunk := f.read(262144):
-                    out.write(chunk)
-                    sha256_hash.update(chunk)
-
-    received_hash = sha256_hash.hexdigest()
-    if meta["expected_hash"] and meta["expected_hash"] != received_hash:
-        os.remove(full_target)
-        _cleanup_upload(upload_id)
-        return {
-            "error": "Hash mismatch",
-            "expected": meta["expected_hash"],
-            "got": received_hash,
-        }, 400
-
-    with _get_lock(upload_id):
-        meta = _load_metadata(upload_id)
-        meta["status"] = "completed"
-        meta["final_hash"] = received_hash
-        meta["updated_at"] = time.time()
-        _save_metadata(upload_id, meta, sync=True)
-
-    _cleanup_upload(upload_id)
-
-    return {"message": "Upload completed", "sha256": received_hash}, 200
-
-
-def cancel_upload(upload_id: str) -> dict:
-    meta = _load_metadata(upload_id)
-    if not meta:
-        return {"error": "Upload not found"}, 404
-    _cleanup_upload(upload_id)
     return {"message": "Upload cancelled"}, 200
 
 
@@ -356,9 +328,6 @@ def _cleanup_upload(upload_id: str) -> None:
     upload_dir = _upload_dir(upload_id)
     if upload_dir.exists():
         shutil.rmtree(upload_dir, ignore_errors=True)
-    # Clean up the lock
-    with _locks_lock:
-        _upload_locks.pop(upload_id, None)
 
 
 def _cleanup_upload_chunks(upload_id: str) -> None:

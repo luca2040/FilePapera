@@ -1,6 +1,7 @@
 import hashlib
 import io
 import os
+import threading
 import zipfile
 import time
 
@@ -608,3 +609,179 @@ def test_chunked_upload_large_file_default_chunks(auth_client):
     assert any(
         f["name"] == "large.bin" and f["size"] == total_size for f in listing["files"]
     )
+
+
+def _upload_chunked(auth_client, filename, content, target_path=""):
+    upload_id = _initiate(auth_client, filename, len(content), target_path)["upload_id"]
+    response = auth_client.post(
+        f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=content
+    )
+    assert response.status_code == 200
+    response = auth_client.post("/upload/complete", json={"upload_id": upload_id})
+    assert response.status_code == 202
+    return _wait_for_upload_complete(auth_client, upload_id)
+
+
+def _partial_dir(app, upload_id=""):
+    return os.path.join(app.config["UPLOAD_FOLDER"], ".partial", upload_id)
+
+
+def test_chunked_upload_keeps_subfolders(auth_client):
+    """A file inside an uploaded folder must not end up in (or overwrite) the
+    current folder."""
+    _upload(auth_client, "big.bin", b"root file")
+
+    result = _upload_chunked(auth_client, "folder/sub/big.bin", b"nested file")
+    assert result["status"] == "completed"
+
+    assert auth_client.get("/download?filepath=/big.bin").data == b"root file"
+    nested = auth_client.get("/download?filepath=/folder/sub/big.bin")
+    assert nested.data == b"nested file"
+
+
+def test_chunked_upload_into_target_path_keeps_subfolders(auth_client):
+    _upload_chunked(auth_client, "folder/a.bin", b"data", target_path="/dest")
+
+    response = auth_client.get("/download?filepath=/dest/folder/a.bin")
+    assert response.data == b"data"
+
+
+def test_chunked_upload_outside_upload_folder_fails(auth_client):
+    result = _upload_chunked(auth_client, "/etc/evil.bin", b"data")
+    assert result["status"] == "error"
+    assert result["error"] == "Invalid path"
+
+
+def test_chunked_upload_cancel_leaves_nothing_behind(auth_client, app):
+    upload_id = _initiate(auth_client, "cancel.txt", 100)["upload_id"]
+    auth_client.post("/upload/cancel", json={"upload_id": upload_id})
+
+    # Late requests for a cancelled upload must not bring its folder back
+    late_requests = [
+        auth_client.get(f"/upload/status?upload_id={upload_id}"),
+        auth_client.post(
+            f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=b"x" * 100
+        ),
+        auth_client.post("/upload/complete", json={"upload_id": upload_id}),
+        auth_client.post("/upload/cancel", json={"upload_id": upload_id}),
+    ]
+    assert [response.status_code for response in late_requests] == [404] * 4
+    assert not os.path.exists(_partial_dir(app, upload_id))
+
+
+def test_chunked_upload_cancel_during_merge(auth_client, app, monkeypatch):
+    """Cancelling while the server is merging must not create the file."""
+    from app.routes.api import api_chunked
+
+    merging, resume = threading.Event(), threading.Event()
+    real_sha256 = hashlib.sha256
+
+    def paused_sha256(*args):
+        merging.set()
+        assert resume.wait(5)
+        return real_sha256(*args)
+
+    upload_id = _initiate(auth_client, "merge.bin", 4)["upload_id"]
+    auth_client.post(f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=b"data")
+
+    monkeypatch.setattr(api_chunked.hashlib, "sha256", paused_sha256)
+    threads_before = set(threading.enumerate())
+    auth_client.post("/upload/complete", json={"upload_id": upload_id})
+    assert merging.wait(5)
+    worker = (set(threading.enumerate()) - threads_before).pop()
+
+    response = auth_client.post("/upload/cancel", json={"upload_id": upload_id})
+    assert response.status_code == 200
+    resume.set()
+    worker.join(5)
+
+    assert _file_names(auth_client.get("/list?path=/").get_json()) == []
+    assert os.listdir(app.config["UPLOAD_FOLDER"]) == [".partial"]
+    assert os.listdir(_partial_dir(app)) == []
+
+
+def test_chunked_upload_same_chunk_sent_twice_at_once(auth_client, app, monkeypatch):
+    """The client resends a chunk when the connection drops, while the server may
+    still be handling the first copy."""
+    from app.routes.api import api_chunked
+
+    upload_id = _initiate(auth_client, "twice.bin", 4)["upload_id"]
+    real_open = open
+    both_writing = threading.Barrier(2)
+
+    def open_together(path, *args, **kwargs):
+        # Both copies get here only after seeing the chunk as not uploaded yet
+        if "chunk_" in str(path):
+            both_writing.wait(5)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(api_chunked, "open", open_together, raising=False)
+
+    results = []
+
+    def send():
+        with app.app_context():
+            results.append(api_chunked.upload_chunk(upload_id, 0, b"data")[1])
+
+    threads = [threading.Thread(target=send) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    monkeypatch.undo()
+
+    assert results == [200, 200]
+    response = auth_client.post("/upload/complete", json={"upload_id": upload_id})
+    assert response.status_code == 202
+    assert _wait_for_upload_complete(auth_client, upload_id)["status"] == "completed"
+
+
+def test_chunked_upload_id_cannot_leave_partial_folder(auth_client, app):
+    for upload_id in ["../../escaped", "..", "", "ABCDEF0123456789", 5]:
+        auth_client.get(f"/upload/status?upload_id={upload_id}")
+        auth_client.post(
+            f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=b"x"
+        )
+        for route in ("complete", "cancel"):
+            response = auth_client.post(
+                f"/upload/{route}", json={"upload_id": upload_id}
+            )
+            assert response.status_code in (400, 404)
+
+    assert not os.path.exists(os.path.join(app.config["UPLOAD_FOLDER"], "../escaped"))
+    assert os.listdir(app.config["UPLOAD_FOLDER"]) == []
+
+
+# ---------------------------------------------------------------------------
+# Failed uploads must not damage existing files
+# ---------------------------------------------------------------------------
+
+
+def test_failed_upload_keeps_existing_file(auth_client, app):
+    _upload(auth_client, "keep.txt", b"original")
+
+    response = auth_client.post(
+        f"/upload/file?path=/&expected_hash={'0' * 64}",
+        data={"file": (io.BytesIO(b"corrupted"), "keep.txt")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+
+    assert auth_client.get("/download?filepath=/keep.txt").data == b"original"
+    assert len(os.listdir(app.config["UPLOAD_FOLDER"])) == 1
+
+
+def test_upload_over_existing_folder_fails_cleanly(auth_client, app):
+    auth_client.post("/new/folder?path=/&name=taken")
+    assert _upload(auth_client, "taken", b"data").status_code == 500
+
+    listing = auth_client.get("/list?path=/").get_json()
+    assert [(f["name"], f["file"]) for f in listing["files"]] == [("taken", False)]
+    assert len(os.listdir(app.config["UPLOAD_FOLDER"])) == 1
+
+
+def test_upload_file_inside_folder(auth_client):
+    response = _upload(auth_client, "folder/sub/a.txt", b"nested")
+    assert response.status_code == 200
+    response = auth_client.get("/download?filepath=/folder/sub/a.txt")
+    assert response.data == b"nested"

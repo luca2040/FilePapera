@@ -4,6 +4,7 @@
 import os
 import time
 import hashlib
+import uuid
 import zipstream
 import shutil
 from flask import Blueprint, request, current_app, jsonify, Response
@@ -15,7 +16,6 @@ from .api_chunked import (
     initiate_upload,
     upload_chunk,
     get_upload_status,
-    complete_upload,
     cancel_upload,
     cleanup_expired_uploads,
     upload_complete_route_handler,
@@ -140,7 +140,7 @@ def create_folder():
 def upload_file():
     path = request.args.get("path", "")
     expected_hash = request.args.get("expected_hash")
-    final_file_path = None
+    tmp_file_path = None
 
     try:
         enc = current_app.config["FILENAME_ENCODER"]
@@ -169,9 +169,14 @@ def upload_file():
 
         sha256_hash = hashlib.sha256()
 
-        os.makedirs(os.path.dirname(final_file_path), exist_ok=True)
+        target_dir = os.path.dirname(final_file_path)
+        os.makedirs(target_dir, exist_ok=True)
 
-        with open(final_file_path, "wb") as f:
+        # Write next to the target and rename at the end, so that a failed upload
+        # never damages a file that is being replaced
+        tmp_file_path = os.path.join(target_dir, f".upload-{uuid.uuid4().hex}.tmp")
+
+        with open(tmp_file_path, "wb") as f:
             while chunk := file.stream.read(262144):
                 f.write(chunk)
                 sha256_hash.update(chunk)
@@ -179,7 +184,7 @@ def upload_file():
         received_hash = sha256_hash.hexdigest()
 
         if expected_hash and expected_hash != received_hash:
-            os.remove(final_file_path)
+            os.remove(tmp_file_path)
             return (
                 jsonify(
                     {
@@ -191,6 +196,8 @@ def upload_file():
                 400,
             )
 
+        os.replace(tmp_file_path, final_file_path)
+
         return (
             jsonify(
                 {"message": "File uploaded successfully.", "sha256": received_hash}
@@ -198,8 +205,8 @@ def upload_file():
             200,
         )
     except Exception as _:
-        if final_file_path and os.path.exists(final_file_path):
-            os.remove(final_file_path)
+        if tmp_file_path and os.path.exists(tmp_file_path):
+            os.remove(tmp_file_path)
         return jsonify({"error": "Exception uploading file"}), 500
 
 
