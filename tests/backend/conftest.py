@@ -31,12 +31,20 @@ os.environ["PASSWORD_HASH"] = hashlib.sha512(b"password").hexdigest()
 os.environ["DEFAULT_LANG"] = "en"
 os.environ["MAX_STORAGE"] = str(10 * 1024 * 1024)
 os.environ["UPLOAD_FOLDER"] = UPLOAD_DIR
-os.environ["COMPLETE_UPLOAD_FOLDER"] = UPLOAD_DIR + os.sep
 
 
 def pytest_sessionfinish(session, exitstatus):
     if os.path.isdir(UPLOAD_DIR):
         shutil.rmtree(UPLOAD_DIR, ignore_errors=True)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _build_assets():
+    """The pages need the bundles, which don't exist in a new copy of the repository"""
+    from app import create_app
+    from app.routes.assets import build_assets
+
+    build_assets(create_app().jinja_env.assets_environment)
 
 
 @pytest.fixture

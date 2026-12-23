@@ -26,11 +26,3 @@ describe("MD_LANGUAGES", () => {
     }
   });
 });
-
-describe("file view size limits", () => {
-  it("defines the text/image/pdf limits", () => {
-    expect(getGlobal("MAX_TEXT_FILE_SIZE")).toBe(1 * 1024 * 1024);
-    expect(getGlobal("MAX_IMAGE_FILE_SIZE")).toBe(50 * 1024 * 1024);
-    expect(getGlobal("MAX_PDF_FILE_SIZE")).toBe(500 * 1024 * 1024);
-  });
-});

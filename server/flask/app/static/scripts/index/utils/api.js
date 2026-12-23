@@ -1,143 +1,168 @@
-// Fetches the storage from server.
-// Relevant server logic:
-// return jsonify({"used_size": size, "max_size": max_size}), 200
-async function getStorage() {
-  const url = "/storage";
-
-  try {
-    const response = await fetch(url);
-    if (!response.ok) {
-      const errorText = `${TRANSLATIONS.error} ${response.status} - ${response.statusText}`;
-      alert(errorText);
-      window.location.reload();
-      return;
-    }
-    const data = await response.json();
-    return data;
-  } catch (error) {
-    alert(`${TRANSLATIONS.problem_occurred} ${error.message}`);
-    window.location.reload();
-  }
-
-  return null;
+// Adds the parameters to an url, taking care of their special characters
+function createUrl(path, params) {
+  return `${path}?${new URLSearchParams(params)}`;
 }
 
-// Requests the server to replace a path with another.
-// Both for renaming and moving files/folders
-async function reformatRequest(old_path, new_path) {
-  const url = `/reformat?old_path=${encodeURIComponent(
-    old_path
-  )}&new_path=${encodeURIComponent(new_path)}`;
-
-  try {
-    const response = await fetch(url);
-    return response;
-  } catch (error) {
-    alert(`${TRANSLATIONS.problem_occurred} ${error.message}`);
-    window.location.reload();
-  }
-
-  return null;
+// {used_size: int, max_size: int}
+function getStorage() {
+  return getJSON("/storage");
 }
 
-// Requests the server to delete a file or folder at the given path
-async function deleteElement(path) {
-  const url = `/delete?target=${encodeURIComponent(path)}`;
-
-  try {
-    const response = await fetch(url, { method: "DELETE" });
-    if (!response.ok) {
-      const errorText = `${TRANSLATIONS.error} ${response.status} - ${response.statusText}`;
-      alert(errorText);
-      window.location.reload();
-      return;
-    }
-    const data = await response.json();
-    return data;
-  } catch (error) {
-    alert(`${TRANSLATIONS.problem_occurred} ${error.message}`);
-    window.location.reload();
-  }
-
-  return null;
+// {files: [{name, size, file: boolean, creation_date, sort_date, path}]}, or {not_found: true}
+function loadFileList(path) {
+  return getJSON(createUrl("/list", { path }));
 }
 
-// Requests the server to create a new folder at the given path with the given name
-async function createFolder(basePath, name) {
-  const url = `/new/folder?path=${encodeURIComponent(
-    basePath
-  )}&name=${encodeURIComponent(name)}`;
-
-  try {
-    const response = await fetch(url, { method: "POST" });
-    return response;
-  } catch (error) {
-    alert(`${TRANSLATIONS.problem_occurred} ${error.message}`);
-    window.location.reload();
-  }
-
-  return null;
+// Both to rename and to move. Error types: 2 not found, 3 the new path already exists
+function changePath(oldPath, newPath) {
+  const params = { old_path: oldPath, new_path: newPath };
+  return requestJSON(createUrl("/reformat", params), { method: "POST" });
 }
 
-// Requests the server to check if the files given in the query are already there, and also if the size is not overflowing the limit when uploading
+function deletePath(path) {
+  return requestJSON(createUrl("/delete", { target: path }), { method: "DELETE" });
+}
+
+// Error types: 1 invalid name, 2 already exists
+function createFolder(path, name) {
+  return requestJSON(createUrl("/new/folder", { path, name }), { method: "POST" });
+}
+
+function getDownloadUrl(path, params = {}) {
+  return createUrl("/download", { filepath: path, ...params });
+}
+
+async function loadText(path) {
+  return (await request(getDownloadUrl(path))).text();
+}
+
+// Checks if the files are already on the server, and if there is enough space for them.
 // Query:
-// {data: [{id: int, filepath: str}, ...]}, size: int (Total bytes)}
+// {data: [{id: int, filepath: str}, ...], size: int (Total bytes)}
 // Response:
-// response = {
-//   "message": "done",
-//   "storageError": size_error (boolean),
-//   "responseJSON": [{id: int, isfolder: boolean, isfile: boolean}],
-// }
-async function getAvailableFiles(query) {
-  const url = "/upload/available-files";
-
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(query),
-    });
-    return response;
-  } catch (error) {
-    alert(`${TRANSLATIONS.problem_occurred} ${error.message}`);
-    window.location.reload();
-  }
-
-  return null;
+// {storageError: boolean, responseJSON: [{id: int, isfolder: boolean, isfile: boolean}]}
+function getAvailableFiles(query) {
+  return postJSON("/upload/available-files", query);
 }
 
-// Requests the server to list all files and folders in the given path, then returns the JSON response
-async function loadFileList(filePath) {
-  const url = `/list?path=${encodeURIComponent(filePath)}`;
+////////////////////////////////////////
+// Generic requests. They throw a RequestError if something goes wrong
+
+class RequestError extends Error {
+  // status: of the response, 0 if there wasn't one
+  // type: number that some endpoints use to tell their errors apart
+  constructor(message, status = 0, type = null) {
+    super(message);
+    this.status = status;
+    this.type = type;
+    // True if the same request could work later. 507 means that the storage is full, and
+    // waiting won't free it
+    this.retryable = status === 0 || status === 429 || (status >= 500 && status !== 507);
+  }
+}
+
+function createResponseError(status, body) {
+  if (status === 507) return new RequestError(TRANSLATIONS.no_storage_left, status);
 
   try {
-    const response = await fetch(url);
-    if (!response.ok) {
-      const errorText = `Errore: ${response.status} - ${response.statusText}`;
-      alert(errorText);
-      window.location.reload();
-      return;
+    const { error, type } = JSON.parse(body);
+    if (error) return new RequestError(error, status, type);
+  } catch (_) {
+    // Not every error comes from the app, nginx answers with a html page
+  }
+  return new RequestError(`HTTP ${status}`, status);
+}
+
+async function request(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch (_) {
+    throw new RequestError(TRANSLATIONS.network_error);
+  }
+
+  if (!response.ok) {
+    throw createResponseError(response.status, await response.text());
+  }
+  return response;
+}
+
+async function requestJSON(url, options) {
+  return (await request(url, options)).json();
+}
+
+function getJSON(url) {
+  return requestJSON(url);
+}
+
+function postJSON(url, data, options = {}) {
+  return requestJSON(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+    ...options,
+  });
+}
+
+// Like a POST with fetch, which can't tell how much was already sent.
+// onProgress receives a number from 0 to 1
+function sendWithProgress(url, body, onProgress, signal) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    signal.addEventListener("abort", abort);
+
+    xhr.open("POST", url);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(createResponseError(xhr.status, xhr.responseText));
+    };
+    xhr.onerror = () => reject(new RequestError(TRANSLATIONS.network_error));
+    xhr.onabort = () => reject(signal.reason);
+    xhr.onloadend = () => signal.removeEventListener("abort", abort);
+    xhr.send(body);
+  });
+}
+
+// Waits for the given time, or throws as soon as the signal is aborted
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort);
+  });
+}
+
+const MAX_RETRIES = 8;
+const BASE_RETRY_DELAY_MS = 500;
+const MAX_RETRY_DELAY_MS = 10000;
+
+// Repeats a request that failed for a temporary problem, waiting longer every time
+async function withRetries(request, signal) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+
+    try {
+      return await request();
+    } catch (error) {
+      if (!error.retryable || attempt === MAX_RETRIES) throw error;
+
+      const delay = Math.min(BASE_RETRY_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS);
+      // A random wait, so that parallel requests don't retry all at the same time
+      await sleep(delay * (0.5 + Math.random() * 0.5), signal);
     }
-    const data = await response.json();
-    return data;
-  } catch (error) {
-    alert(`${TRANSLATIONS.problem_occurred} ${error.message}`);
-    window.location.reload();
   }
-
-  return null;
-}
-
-// Fetches text at the given path from server
-async function fetchText(path) {
-  const response = await fetch(path);
-
-  if (response.status !== 200) {
-    alert(TRANSLATIONS.error_during_request);
-    window.location.reload();
-  }
-
-  return await response.text();
 }

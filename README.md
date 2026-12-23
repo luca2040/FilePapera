@@ -36,7 +36,7 @@ services:
     env_file:
       - ./config/.env
     environment:
-      - FLASK_ENV=production
+      - ENV=production
     volumes:
       - ./uploads:/app/uploads:rw
     expose:
@@ -59,13 +59,29 @@ events{}
 
 http{
 
+    # Limit the login attempts of each client, to slow down who tries to guess the password.
+    # Only POST requests are counted, because an empty key is ignored
+    map $request_method $login_attempt {
+        default "";
+        POST    $binary_remote_addr;
+    }
+    limit_req_zone $login_attempt zone=login:1m rate=10r/m;
+    limit_req_status 429;
+
     server {
 
         listen 80;
 
-        client_max_body_size 500G;
+        # Files are uploaded in chunks, so this doesn't limit their size
+        client_max_body_size 20M;
 
         location / {
+            include uwsgi_params;
+            uwsgi_pass upload_server:8080;
+        }
+
+        location = /login {
+            limit_req zone=login burst=5 nodelay;
             include uwsgi_params;
             uwsgi_pass upload_server:8080;
         }
@@ -80,19 +96,23 @@ http{
 ```sh
 # Upload folder in the container
 UPLOAD_FOLDER=/app/uploads
-# The same but ending in / to check the path
-COMPLETE_UPLOAD_FOLDER=/app/uploads/ 
-# Example 10Gb max storage
-MAX_STORAGE=10737418240
+# Max storage in bytes, this is around 10GB
+MAX_STORAGE=10000000000
 
-# Flask secret key
+# Used to sign the sessions: who knows it can log in without password.
+# Create your own with: openssl rand -hex 32
 FLASK_SECRET_KEY=example_key
 # Username
-USERNAME=user
-# Password sha512 hash (this is "example")
+USERNAME=admin
+# Password sha512 hash (this is "example").
+# Create your own with: printf 'your password' | openssl dgst -sha512
 PASSWORD_HASH=3bb12eda3c298db5de25597f54d924f2e17e78a26ad8953ed8218ee682f0bbbe9021e2f3009d152c911bf1f25ec683a902714166767afbd8e5bd0fb0124ecb8a
 
+# Default language for the whole server (when multi user will be there then each user will have configurable language)
+DEFAULT_LANG=en
 ```
+
+**Change the secret key and the password before using the server**: the ones above are public.
 
 The template above lives in `server/config/.env.example`. Copy it to `server/config/.env` before running:
 

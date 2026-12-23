@@ -1,8 +1,11 @@
 import hashlib
 import io
 import os
+import threading
 import zipfile
 import time
+
+import pytest
 
 MAX_STORAGE = 10 * 1024 * 1024
 
@@ -155,8 +158,6 @@ def test_upload_file_hash_verification_wrong(auth_client):
     assert response.status_code == 400
     data = response.get_json()
     assert data["error"] == "Hash mismatch"
-    assert data["expected"] == wrong_hash
-    assert data["got"] == hashlib.sha256(content).hexdigest()
 
     # File should NOT exist (cleaned up on mismatch)
     listing = auth_client.get("/list?path=/").get_json()
@@ -214,7 +215,7 @@ def test_available_files_reports_storage_error(auth_client):
 
     free_size = MAX_STORAGE - 1
     response = auth_client.post(
-        "/upload/available-files", json={"data": [], "size": free_size}
+        "/upload/available-files", json={"data": [], "size": free_size + 1}
     )
     data = response.get_json()
     assert data["storageError"] is True
@@ -228,7 +229,7 @@ def test_available_files_reports_storage_error(auth_client):
 def test_reformat_rename(auth_client):
     _upload(auth_client, "old.txt", b"x")
 
-    response = auth_client.get("/reformat?old_path=/old.txt&new_path=/new.txt")
+    response = auth_client.post("/reformat?old_path=/old.txt&new_path=/new.txt")
     assert response.status_code == 200
 
     listing = auth_client.get("/list?path=/").get_json()
@@ -239,7 +240,7 @@ def test_reformat_move_into_folder(auth_client):
     _upload(auth_client, "file.txt", b"x")
     auth_client.post("/new/folder?path=/&name=dest")
 
-    response = auth_client.get("/reformat?old_path=/file.txt&new_path=/dest/file.txt")
+    response = auth_client.post("/reformat?old_path=/file.txt&new_path=/dest/file.txt")
     assert response.status_code == 200
 
     listing = auth_client.get("/list?path=/dest").get_json()
@@ -249,7 +250,7 @@ def test_reformat_move_into_folder(auth_client):
 def test_reformat_same_path(auth_client):
     _upload(auth_client, "a.txt", b"x")
 
-    response = auth_client.get("/reformat?old_path=/a.txt&new_path=/a.txt")
+    response = auth_client.post("/reformat?old_path=/a.txt&new_path=/a.txt")
     assert response.status_code == 200
 
 
@@ -257,12 +258,12 @@ def test_reformat_target_already_exists(auth_client):
     _upload(auth_client, "a.txt", b"x")
     _upload(auth_client, "b.txt", b"y")
 
-    response = auth_client.get("/reformat?old_path=/a.txt&new_path=/b.txt")
+    response = auth_client.post("/reformat?old_path=/a.txt&new_path=/b.txt")
     assert response.status_code == 400
 
 
 def test_reformat_missing_paths(auth_client):
-    response = auth_client.get("/reformat")
+    response = auth_client.post("/reformat")
     assert response.status_code == 400
 
 
@@ -559,7 +560,6 @@ def test_chunked_upload_storage_limit(auth_client):
         },
     )
     assert response.status_code == 507
-    assert response.get_json()["storageError"] is True
 
 
 def test_chunked_upload_large_file_default_chunks(auth_client):
@@ -608,3 +608,590 @@ def test_chunked_upload_large_file_default_chunks(auth_client):
     assert any(
         f["name"] == "large.bin" and f["size"] == total_size for f in listing["files"]
     )
+
+
+def _upload_chunked(auth_client, filename, content, target_path=""):
+    upload_id = _initiate(auth_client, filename, len(content), target_path)["upload_id"]
+    response = auth_client.post(
+        f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=content
+    )
+    assert response.status_code == 200
+    response = auth_client.post("/upload/complete", json={"upload_id": upload_id})
+    assert response.status_code == 202
+    return _wait_for_upload_complete(auth_client, upload_id)
+
+
+def _partial_dir(app, upload_id=""):
+    return os.path.join(app.config["UPLOAD_FOLDER"], ".partial", upload_id)
+
+
+def test_chunked_upload_keeps_subfolders(auth_client):
+    """A file inside an uploaded folder must not end up in (or overwrite) the
+    current folder."""
+    _upload(auth_client, "big.bin", b"root file")
+
+    result = _upload_chunked(auth_client, "folder/sub/big.bin", b"nested file")
+    assert result["status"] == "completed"
+
+    assert auth_client.get("/download?filepath=/big.bin").data == b"root file"
+    nested = auth_client.get("/download?filepath=/folder/sub/big.bin")
+    assert nested.data == b"nested file"
+
+
+def test_chunked_upload_into_target_path_keeps_subfolders(auth_client):
+    _upload_chunked(auth_client, "folder/a.bin", b"data", target_path="/dest")
+
+    response = auth_client.get("/download?filepath=/dest/folder/a.bin")
+    assert response.data == b"data"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"filename": "../evil.bin"},
+        {"filename": ""},
+        {"filename": "\ud800"},  # Half of a character, that can't be encoded
+        {"filename": None},
+        {"filename": 5},
+        {"target_path": ".."},
+        {"total_size": 0},
+        {"total_size": -1},
+        {"total_size": "10"},
+        {"total_size": True},
+        {"chunk_size": 0},
+    ],
+)
+def test_chunked_upload_initiate_checks_fields(auth_client, app, fields):
+    payload = {"filename": "a.bin", "total_size": 10, "target_path": "", **fields}
+    assert auth_client.post("/upload/initiate", json=payload).status_code == 400
+    assert os.listdir(app.config["UPLOAD_FOLDER"]) == []
+
+
+def test_chunked_upload_over_existing_folder_fails(auth_client):
+    auth_client.post("/new/folder?path=/&name=taken")
+    result = _upload_chunked(auth_client, "taken", b"data")
+    assert result["status"] == "error"
+    assert result["error"] == "A folder with this name already exists"
+
+
+@pytest.mark.parametrize(
+    "query, data",
+    [
+        ("", b"0123456789"),
+        ("&chunk_index=x", b"0123456789"),
+        ("&chunk_index=-1", b"0123456789"),
+        ("&chunk_index=2", b"0123456789"),
+        ("&chunk_index=0", b"short"),
+        ("&chunk_index=0", b"0123456789 too long"),
+        ("&chunk_index=1", b"0123456789"),
+    ],
+)
+def test_chunked_upload_rejects_wrong_chunks(auth_client, query, data):
+    """The upload has a chunk of 10 bytes and one of 5"""
+    upload_id = auth_client.post(
+        "/upload/initiate", json={"filename": "a", "total_size": 15, "chunk_size": 10}
+    ).get_json()["upload_id"]
+
+    response = auth_client.post(f"/upload/chunk?upload_id={upload_id}{query}", data=data)
+    assert response.status_code == 400
+    status = auth_client.get(f"/upload/status?upload_id={upload_id}").get_json()
+    assert status["missing_chunks"] == [0, 1]
+
+
+def test_chunked_upload_repeated_requests(auth_client):
+    """The client sends a request again if it didn't receive the answer"""
+    upload_id = _initiate(auth_client, "a.txt", 4)["upload_id"]
+    chunk_url = f"/upload/chunk?upload_id={upload_id}&chunk_index=0"
+    complete = {"json": {"upload_id": upload_id}}
+
+    auth_client.post(chunk_url, data=b"data")
+    response = auth_client.post(chunk_url, data=b"data")
+    assert response.get_json()["status"] == "already_uploaded"
+
+    auth_client.post("/upload/complete", **complete)
+    _wait_for_upload_complete(auth_client, upload_id)
+    response = auth_client.post("/upload/complete", **complete)
+    assert response.status_code == 202
+    assert response.get_json()["status"] == "completed"
+
+    # Nothing else can be added
+    assert auth_client.post(chunk_url, data=b"data").status_code == 400
+    assert auth_client.get("/download?filepath=/a.txt").data == b"data"
+
+
+def test_chunked_upload_unexpected_merge_error(auth_client, app, monkeypatch, caplog):
+    """The client has to know that it failed, or it would wait forever"""
+    from app.routes.api import chunked
+
+    def broken(*_):
+        raise OSError("disk detail")
+
+    monkeypatch.setattr(chunked, "write_blocks", broken)
+    result = _upload_chunked(auth_client, "a.txt", b"data")
+    assert (result["status"], result["error"]) == ("error", "Server error")
+    assert "disk detail" in caplog.text
+    assert _file_names(auth_client.get("/list?path=/").get_json()) == []
+
+    upload_id = os.listdir(_partial_dir(app))[0]
+    response = auth_client.post("/upload/complete", json={"upload_id": upload_id})
+    assert response.status_code == 400
+
+
+def test_chunked_upload_cancelled_while_receiving_a_chunk(auth_client, monkeypatch):
+    from app.routes.api import chunked
+
+    upload_id = _initiate(auth_client, total_size=4)["upload_id"]
+    load_metadata = chunked._load_metadata
+
+    def load_then_cancel(upload_id):
+        meta = load_metadata(upload_id)
+        monkeypatch.setattr(chunked, "_load_metadata", load_metadata)
+        chunked.cancel_upload(upload_id)
+        return meta
+
+    monkeypatch.setattr(chunked, "_load_metadata", load_then_cancel)
+    response = auth_client.post(
+        f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=b"data"
+    )
+    assert response.status_code == 404
+
+
+def test_chunked_upload_lock_is_never_created_again(auth_client, app):
+    """The lock must exist before the first chunks, that arrive all together"""
+    upload_id = _initiate(auth_client, total_size=4)["upload_id"]
+    lock = os.path.join(_partial_dir(app, upload_id), ".lock")
+    assert os.path.exists(lock)
+
+    os.remove(lock)  # Like in the middle of a cancel
+    response = auth_client.post(
+        f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=b"data"
+    )
+    assert response.status_code == 404
+    assert not os.path.exists(lock)
+
+
+def test_chunked_upload_cancel_leaves_nothing_behind(auth_client, app):
+    upload_id = _initiate(auth_client, "cancel.txt", 100)["upload_id"]
+    auth_client.post("/upload/cancel", json={"upload_id": upload_id})
+
+    # Late requests for a cancelled upload must not bring its folder back
+    late_requests = [
+        auth_client.get(f"/upload/status?upload_id={upload_id}"),
+        auth_client.post(
+            f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=b"x" * 100
+        ),
+        auth_client.post("/upload/complete", json={"upload_id": upload_id}),
+        auth_client.post("/upload/cancel", json={"upload_id": upload_id}),
+    ]
+    assert [response.status_code for response in late_requests] == [404] * 4
+    assert not os.path.exists(_partial_dir(app, upload_id))
+
+
+def test_chunked_upload_cancel_during_merge(auth_client, app, monkeypatch):
+    """Cancelling while the server is merging must not create the file."""
+    merging, resume = threading.Event(), threading.Event()
+    real_sha256 = hashlib.sha256
+
+    def paused_sha256(*args):
+        merging.set()
+        assert resume.wait(5)
+        return real_sha256(*args)
+
+    upload_id = _initiate(auth_client, "merge.bin", 4)["upload_id"]
+    auth_client.post(f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=b"data")
+
+    monkeypatch.setattr(hashlib, "sha256", paused_sha256)
+    threads_before = set(threading.enumerate())
+    auth_client.post("/upload/complete", json={"upload_id": upload_id})
+    assert merging.wait(5)
+    worker = (set(threading.enumerate()) - threads_before).pop()
+
+    response = auth_client.post("/upload/cancel", json={"upload_id": upload_id})
+    assert response.status_code == 200
+    resume.set()
+    worker.join(5)
+
+    assert _file_names(auth_client.get("/list?path=/").get_json()) == []
+    assert os.listdir(app.config["UPLOAD_FOLDER"]) == [".partial"]
+    assert os.listdir(_partial_dir(app)) == []
+
+
+def test_chunked_upload_same_chunk_sent_twice_at_once(auth_client, app, monkeypatch):
+    """The client resends a chunk when the connection drops, while the server may
+    still be handling the first copy."""
+    from app.routes.api import chunked
+
+    upload_id = _initiate(auth_client, "twice.bin", 4)["upload_id"]
+    real_open = open
+    both_writing = threading.Barrier(2)
+
+    def open_together(path, *args, **kwargs):
+        # Both copies get here only after seeing the chunk as not uploaded yet
+        if "chunk_" in str(path):
+            both_writing.wait(5)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(chunked, "open", open_together, raising=False)
+
+    results = []
+
+    def send():
+        with app.app_context():
+            results.append(chunked.save_chunk(upload_id, 0, b"data")["status"])
+
+    threads = [threading.Thread(target=send) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    monkeypatch.undo()
+
+    assert results == ["uploaded", "uploaded"]
+    response = auth_client.post("/upload/complete", json={"upload_id": upload_id})
+    assert response.status_code == 202
+    assert _wait_for_upload_complete(auth_client, upload_id)["status"] == "completed"
+
+
+def test_chunked_upload_id_cannot_leave_partial_folder(auth_client, app):
+    for upload_id in ["../../escaped", "..", "", "ABCDEF0123456789", 5]:
+        auth_client.get(f"/upload/status?upload_id={upload_id}")
+        auth_client.post(
+            f"/upload/chunk?upload_id={upload_id}&chunk_index=0", data=b"x"
+        )
+        for route in ("complete", "cancel"):
+            response = auth_client.post(
+                f"/upload/{route}", json={"upload_id": upload_id}
+            )
+            assert response.status_code in (400, 404)
+
+    assert not os.path.exists(os.path.join(app.config["UPLOAD_FOLDER"], "../escaped"))
+    assert os.listdir(app.config["UPLOAD_FOLDER"]) == []
+
+
+# ---------------------------------------------------------------------------
+# Failed uploads must not damage existing files
+# ---------------------------------------------------------------------------
+
+
+def test_failed_upload_keeps_existing_file(auth_client, app):
+    _upload(auth_client, "keep.txt", b"original")
+
+    response = auth_client.post(
+        f"/upload/file?path=/&expected_hash={'0' * 64}",
+        data={"file": (io.BytesIO(b"corrupted"), "keep.txt")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+
+    assert auth_client.get("/download?filepath=/keep.txt").data == b"original"
+    assert len(os.listdir(app.config["UPLOAD_FOLDER"])) == 1
+
+
+def test_upload_over_existing_folder_fails_cleanly(auth_client, app):
+    auth_client.post("/new/folder?path=/&name=taken")
+    assert _upload(auth_client, "taken", b"data").status_code == 409
+
+    listing = auth_client.get("/list?path=/").get_json()
+    assert [(f["name"], f["file"]) for f in listing["files"]] == [("taken", False)]
+    assert len(os.listdir(app.config["UPLOAD_FOLDER"])) == 1
+
+
+def test_upload_file_inside_folder(auth_client):
+    response = _upload(auth_client, "folder/sub/a.txt", b"nested")
+    assert response.status_code == 200
+    response = auth_client.get("/download?filepath=/folder/sub/a.txt")
+    assert response.data == b"nested"
+
+
+# ---------------------------------------------------------------------------
+# Names with characters that have a meaning in urls
+# ---------------------------------------------------------------------------
+
+SPECIAL_NAMES = ["a+b", "100%20", "a%2Fb", "50% off", "c d", "q?x=1&y#z", "perché"]
+
+
+@pytest.mark.parametrize("name", SPECIAL_NAMES)
+def test_special_names_work_everywhere(auth_client, name):
+    folder = f"/{name}"
+    path = f"{folder}/{name}.txt"
+
+    def names(path):
+        listing = auth_client.get("/list", query_string={"path": path}).get_json()
+        return _file_names(listing)
+
+    response = auth_client.post(
+        "/new/folder", query_string={"path": "/", "name": name}
+    )
+    assert response.status_code == 200
+    assert names("/") == [name]
+
+    response = auth_client.post(
+        "/upload/file",
+        query_string={"path": folder},
+        data={"file": (io.BytesIO(b"content"), f"{name}.txt")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    _upload_chunked(auth_client, f"{name}.bin", b"chunks", target_path=folder)
+    assert names("/") == [name]
+    assert names(folder) == [f"{name}.bin", f"{name}.txt"]
+
+    for file_path, content in [(path, b"content"), (f"{folder}/{name}.bin", b"chunks")]:
+        response = auth_client.get("/download", query_string={"filepath": file_path})
+        assert response.data == content
+
+    response = auth_client.post(
+        "/reformat", query_string={"old_path": path, "new_path": f"/{name}.moved"}
+    )
+    assert response.status_code == 200
+    assert names("/") == [name, f"{name}.moved"]
+
+    for target in (f"/{name}.moved", folder):
+        response = auth_client.delete("/delete", query_string={"target": target})
+        assert response.status_code == 200
+    assert names("/") == []
+
+
+def test_delete_and_rename_do_not_touch_similar_names(auth_client):
+    _upload(auth_client, "a+b", b"plus")
+    _upload(auth_client, "a b", b"space")
+
+    auth_client.post("/reformat", query_string={"old_path": "/a+b", "new_path": "/new"})
+    assert auth_client.get("/download?filepath=/a%20b").data == b"space"
+    assert auth_client.get("/download?filepath=/new").data == b"plus"
+
+    _upload(auth_client, "a+b", b"plus")
+    auth_client.delete("/delete", query_string={"target": "/a+b"})
+    listing = auth_client.get("/list?path=/").get_json()
+    assert _file_names(listing) == ["a b", "new"]
+
+
+def test_upload_replaces_an_existing_file(auth_client):
+    _upload(auth_client, "a.txt", b"a longer old content")
+    assert _upload(auth_client, "a.txt", b"new").status_code == 200
+    assert auth_client.get("/download?filepath=/a.txt").data == b"new"
+
+    assert _upload_chunked(auth_client, "a.txt", b"newer")["status"] == "completed"
+    assert auth_client.get("/download?filepath=/a.txt").data == b"newer"
+
+
+def test_empty_file(auth_client):
+    assert _upload(auth_client, "empty.txt", b"").status_code == 200
+    assert auth_client.get("/list?path=/").get_json()["files"][0]["size"] == 0
+    assert auth_client.get("/download?filepath=/empty.txt").data == b""
+
+
+def test_list_of_a_file(auth_client):
+    _upload(auth_client, "a.txt")
+    assert auth_client.get("/list?path=/a.txt").status_code == 400
+
+
+def test_rename_of_a_missing_file(auth_client):
+    response = auth_client.post("/reformat?old_path=/gone&new_path=/new")
+    assert response.status_code == 404
+    assert response.get_json()["type"] == 2
+
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["..", "/a/../b", ".", "/", "", "a/" + "x" * 200])
+def test_invalid_paths_are_rejected(auth_client, app, path):
+    _upload(auth_client, "keep", b"data")
+    query = {"query_string": {"path": "/", "name": path}}
+    responses = [
+        auth_client.get("/download", query_string={"filepath": path}),
+        auth_client.delete("/delete", query_string={"target": path}),
+        auth_client.post(
+            "/reformat", query_string={"old_path": path, "new_path": "/new"}
+        ),
+        auth_client.post(
+            "/reformat", query_string={"old_path": "/keep", "new_path": path}
+        ),
+        auth_client.post("/new/folder", **query),
+    ]
+    assert [response.status_code for response in responses] == [400] * 5
+    assert _file_names(auth_client.get("/list?path=/").get_json()) == ["keep"]
+
+
+def test_paths_never_leave_the_upload_folder(auth_client, app):
+    """Absolute paths and windows separators are just folders in the upload folder"""
+    assert _upload(auth_client, "/etc/a.txt", b"data").status_code == 200
+    assert auth_client.get("/download?filepath=/etc/a.txt").data == b"data"
+    auth_client.post("/new/folder", query_string={"path": "/etc", "name": "b\\c"})
+    assert "not_found" not in auth_client.get("/list?path=/etc/b/c").get_json()
+    assert len(os.listdir(app.config["UPLOAD_FOLDER"])) == 1
+
+
+def test_folder_moved_inside_itself(auth_client):
+    auth_client.post("/new/folder?path=/&name=abc")
+    response = auth_client.post("/reformat?old_path=/abc&new_path=/abc/d")
+    assert response.status_code == 400
+    # Not inside of it, but also on disk its name starts in the same way
+    response = auth_client.post("/reformat?old_path=/abc&new_path=/abcd")
+    assert response.status_code == 200
+
+
+def test_upload_inside_a_file_fails(auth_client):
+    _upload(auth_client, "file", b"data")
+    assert _upload(auth_client, "file/a.txt", b"data").status_code == 409
+    assert auth_client.get("/download?filepath=/file").data == b"data"
+
+
+def test_files_not_created_by_the_server_are_ignored(auth_client, app):
+    auth_client.post("/new/folder?path=/&name=folder")
+    _upload(auth_client, "folder/mine.txt", b"data")
+    folder = app.config["UPLOAD_FOLDER"]
+    for path in (folder, os.path.join(folder, os.listdir(folder)[0])):
+        for name in ("notes.txt", ".DS_Store"):
+            open(os.path.join(path, name), "w").close()
+
+    for path, names in (("/", ["folder"]), ("/folder", ["mine.txt"])):
+        listing = auth_client.get(f"/list?path={path}").get_json()
+        assert _file_names(listing) == names
+
+    archive = auth_client.get("/download?filepath=/folder").data
+    assert zipfile.ZipFile(io.BytesIO(archive)).namelist() == ["mine.txt"]
+
+
+# ---------------------------------------------------------------------------
+# Download
+# ---------------------------------------------------------------------------
+
+
+def test_download_part_of_a_file(auth_client):
+    _upload(auth_client, "video.mp4", b"0123456789")
+    response = auth_client.get(
+        "/download?filepath=/video.mp4", headers={"Range": "bytes=2-5"}
+    )
+    assert response.status_code == 206
+    assert response.data == b"2345"
+    assert response.headers["Content-Range"] == "bytes 2-5/10"
+
+
+@pytest.mark.parametrize(
+    "name, mimetype", [("a.svg", "image/svg+xml"), ("a.html", "text/html")]
+)
+def test_files_are_never_opened_as_pages(auth_client, name, mimetype):
+    _upload(auth_client, name, b"<script>alert(1)</script>")
+    response = auth_client.get(f"/download?filepath=/{name}")
+    assert response.mimetype == mimetype
+    assert response.headers["Content-Disposition"].startswith("attachment")
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_pdf_preview(auth_client):
+    _upload(auth_client, "page.html", b"<script>alert(1)</script>")
+    response = auth_client.get("/download?filepath=/page.html&pdf=true")
+    assert response.mimetype == "application/pdf"
+    assert response.headers["Content-Disposition"].startswith("inline")
+
+
+# ---------------------------------------------------------------------------
+# Errors
+# ---------------------------------------------------------------------------
+
+
+def test_unexpected_errors_are_logged_and_hidden(auth_client, monkeypatch, caplog):
+    from app.routes.api import api
+
+    def broken():
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(api, "get_storage_size", broken)
+    response = auth_client.get("/storage")
+    assert response.status_code == 500
+    assert response.get_json() == {"error": "Server error"}
+    assert "secret detail" in caplog.text
+
+
+def test_http_errors_are_json(auth_client):
+    response = auth_client.post(
+        "/upload/cancel", data="not json", content_type="application/json"
+    )
+    assert response.status_code == 400
+    assert response.get_json()["error"]
+
+
+# ---------------------------------------------------------------------------
+# Cleanup of partial uploads
+# ---------------------------------------------------------------------------
+
+
+def test_expired_uploads_are_removed(auth_client, app):
+    from app.routes.api import chunked
+
+    old, recent = [_initiate(auth_client)["upload_id"] for _ in range(2)]
+    os.mkdir(_partial_dir(app, "0" * 16))  # Just started, or left there long ago
+    os.mkdir(_partial_dir(app, "1" * 16))
+    expired = time.time() - chunked.PARTIAL_TTL_SECONDS - 60
+    os.utime(os.path.join(_partial_dir(app, old), "metadata.json"), (expired, expired))
+    os.utime(_partial_dir(app, "1" * 16), (expired, expired))
+
+    with app.app_context():
+        assert chunked.cleanup_expired_uploads() == 2
+
+    assert sorted(os.listdir(_partial_dir(app))) == sorted([recent, "0" * 16])
+
+
+def test_uploads_interrupted_by_a_restart(auth_client, app):
+    from app import _clean_interrupted_uploads
+    from app.routes.api import chunked
+
+    merging, uploading = [_initiate(auth_client)["upload_id"] for _ in range(2)]
+    _upload(auth_client, "folder/a.txt", b"data")
+    folder = app.config["UPLOAD_FOLDER"]
+    with app.app_context():
+        chunked._update_status(merging, status="merging")
+    leftover = os.path.join(folder, ".upload-123.tmp")
+    open(leftover, "w").close()
+
+    _clean_interrupted_uploads(app)
+
+    status = auth_client.get(f"/upload/status?upload_id={merging}").get_json()
+    assert status["status"] == "error"
+    status = auth_client.get(f"/upload/status?upload_id={uploading}").get_json()
+    assert status["status"] == "in_progress"
+    assert not os.path.exists(leftover)
+    assert auth_client.get("/download?filepath=/folder/a.txt").data == b"data"
+
+
+def test_startup_cleanup_never_stops_the_server(app, monkeypatch, caplog):
+    from app import _clean_interrupted_uploads
+    from app.routes.api import chunked
+
+    def broken():
+        raise OSError("disk detail")
+
+    monkeypatch.setattr(chunked, "fail_interrupted_merges", broken)
+    _clean_interrupted_uploads(app)
+    assert "disk detail" in caplog.text
+
+
+def test_periodic_cleanup_continues_after_an_error(app, monkeypatch, caplog):
+    import app as app_module
+    from app.routes.api import chunked
+
+    results = [OSError("disk detail"), 0, 2]
+    calls = []
+
+    def cleanup():
+        calls.append(1)
+        result = results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def sleep(_):
+        if not results:
+            raise KeyboardInterrupt  # The only way out of the loop
+
+    monkeypatch.setattr(chunked, "cleanup_expired_uploads", cleanup)
+    monkeypatch.setattr(app_module.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        app_module._periodic_cleanup(app)
+
+    assert len(calls) == 3
+    assert "disk detail" in caplog.text

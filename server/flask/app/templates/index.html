@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="{{ lang }}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -13,7 +13,7 @@
     <script type="text/javascript" src="{{ ASSET_URL }}"></script>
     {% endassets %}
     <script>
-      const TRANSLATIONS = {{ translations | tojson | safe }};
+      const TRANSLATIONS = {{ translations | tojson }};
     </script>
   </head>
   <body>
@@ -35,8 +35,15 @@
 
         <div class="separator"></div>
 
-        <div class="upload-buttons" id="upload-buttons-container">
-          <!-- Dynamically generated content -->
+        <div class="upload-buttons">
+          <button class="upload-file" id="upload-file-button">
+            <span class="icon-container"><i class="fas fa-file-upload"></i></span>
+            <span>{{ translations["upload_file_html"] }}</span>
+          </button>
+          <button class="upload-folder" id="create-folder-button">
+            <span class="icon-container"><i class="fas fa-folder-plus"></i></span>
+            <span>{{ translations["create_folder_html"] }}</span>
+          </button>
         </div>
 
         <div class="separator"></div>
@@ -75,7 +82,7 @@
           <div class="modal-title" id="file-rename-title"></div>
           <button
             class="file-action-button modal-close-button"
-            id="file-rename-close"
+            data-close-modal
           ></button>
         </div>
         <div
@@ -96,7 +103,7 @@
           <div class="modal-title" id="delete-file-title"></div>
           <button
             class="file-action-button modal-close-button"
-            id="delete-file-close"
+            data-close-modal
           ></button>
         </div>
         <div class="files modal-upload scrollable" id="delete-file-name"></div>
@@ -104,7 +111,7 @@
           <button class="modal-save-button delete-ok" id="delete-file-save">
             {{ translations["ok_button_html"] }}
           </button>
-          <button class="modal-save-button" id="delete-file-cancel">
+          <button class="modal-save-button" id="delete-file-cancel" data-close-modal>
             {{ translations["cancel_button_html"] }}
           </button>
         </div>
@@ -117,7 +124,7 @@
           <div class="modal-title">{{ translations["upload_file_html"] }}</div>
           <button
             class="file-action-button modal-close-button"
-            id="upload-file-close"
+            data-close-modal
           ></button>
         </div>
         <div id="upload-file-pathbar"></div>
@@ -155,6 +162,11 @@
             style="display: none;"
           ></button>
           <button
+            class="replace-files file-input retry-files"
+            id="main-retry-button"
+            style="display: none;"
+          ></button>
+          <button
             class="replace-files file-input cancel-files"
             id="main-cancel-button"
             style="display: none;"
@@ -167,7 +179,7 @@
         ></div>
 
         <div style="align-items: left">
-          <button class="modal-save-button" id="upload-file-cancel">
+          <button class="modal-save-button" data-close-modal>
             {{ translations["close_button_html"] }}
           </button>
         </div>
@@ -182,7 +194,7 @@
           </div>
           <button
             class="file-action-button modal-close-button"
-            id="folder-create-close"
+            data-close-modal
           ></button>
         </div>
         <div
@@ -203,7 +215,7 @@
           <div class="modal-title" id="view-file-title"></div>
           <button
             class="file-action-button modal-close-button"
-            id="view-file-close"
+            data-close-modal
           ></button>
         </div>
         <div class="view-modal-element scrollable" id="view-file-content"></div>

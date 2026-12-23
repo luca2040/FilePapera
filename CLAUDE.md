@@ -27,36 +27,47 @@ npx vitest run tests/js/uploadQueue.test.js   # single file; add -t "name" for a
 npm run test:watch
 ```
 
-There is no linter or formatter. CI (`.github/workflows/`) runs both suites on PRs and on pushes to `main`. Every push to `main` also publishes `ghcr.io/luca2040/filepapera:latest`, and that job does not wait for the tests.
+There is no linter or formatter. CI (`.github/workflows/`) runs both suites on PRs (`test.yml`). Every push to `main` runs them again and, if they pass, publishes `ghcr.io/luca2040/filepapera:latest` (`docker-image.yml`).
 
-The container runs uWSGI behind nginx only when `ENV=production`; any other value runs the Flask debug server (`entrypoint.sh`).
+The container runs uWSGI behind nginx, unless `ENV=development`, which runs the Flask debug server (`entrypoint.sh`).
 
 ## Backend (`server/flask`)
 
-`main.py` → `create_app()` in `app/__init__.py`. `config.py` reads the environment at import time, so variables must be set before the app is imported (see `tests/backend/conftest.py`). `TESTING=1` skips the initial asset build and the cleanup thread.
+`main.py` → `create_app()` in `app/__init__.py`. `config.py` reads the environment at import time, so variables must be set before the app is imported (see `tests/backend/conftest.py`). `TESTING=1` skips the initial asset build, the cleanup of interrupted uploads and the cleanup thread.
 
-**Encoded filenames on disk.** Every path component under `UPLOAD_FOLDER` is stored base64-encoded by `FilenameEncoder` (`current_app.config["FILENAME_ENCODER"]`). Handlers follow the same sequence: `unquote_plus` → `lstrip("/")` → join onto `UPLOAD_FOLDER` → `enc.encode(...)` → touch the filesystem, and decode names before returning them. This encoding is also the main path traversal defence, so never use a raw client path on disk. Encoded names never start with `.`, so internal entries (`.partial`, `.upload-*.tmp`) use a dot prefix and `/list` skips them.
+**Encoded filenames on disk.** Every path component under `UPLOAD_FOLDER` is stored base64-encoded (`utils/filenames.py`). The encoding can never change, or the files already stored become unreadable. Encoded names never start with `.`, so internal entries (`.partial`, `.upload-*.tmp`) use a dot prefix; `decode_name` raises `ValueError` for them, and listings skip those names.
 
-**`check_valid_path()` returns `True` when the path is _invalid_** (outside the upload folder). It compares against `COMPLETE_UPLOAD_FOLDER`, which is `UPLOAD_FOLDER` with a trailing `/`.
+**Paths from the client** become paths on disk only through `get_disk_path()` in `routes/api/storage.py`, which is the path traversal defence: never join a client path by hand. Flask already url-decodes the parameters; decoding them again breaks names with `+` or `%`.
 
-**Auth.** One user from env vars, with an unsalted SHA-512 password hash and a Flask session. Use `@login_required(is_API=True)` on API routes (401 JSON) and `@login_required()` on pages (redirect to `/login`).
+**Writing files.** Always inside `with temporary_path(target)`, followed by `os.replace`, so a failed upload never damages the file it replaces.
 
-**Routing.** API routes have no prefix (`/list`, `/download`, `/reformat` for both rename and move, ...). Unknown URLs redirect to `/index?notfound=true` instead of returning a 404.
+**Errors.** API code raises `ApiError(message, status, type)`; the handlers in `api.py` turn it, and any other exception (logged, answered with a generic 500), into `{"error": ...}`. Don't catch exceptions in the routes. `type` is a number used by the UI to choose the message.
 
-**Chunked uploads** (`routes/api/api_chunked.py`): `/upload/initiate` → `/upload/chunk` → `/upload/complete` → poll `/upload/status`. State lives on disk in `UPLOAD_FOLDER/.partial/<upload_id>/` (`metadata.json` plus chunk files), because production runs 2 uWSGI processes with 4 threads each. Don't keep upload state in memory; guard metadata read-modify-write with the `flock`-based `_get_lock`. `/upload/complete` only starts a background merge thread and returns 202; the merge verifies the SHA-256 and atomically renames into place, and failures surface only through `/upload/status`. Partial uploads expire after 24h. `complete_upload` and `_upload_locks` are leftovers from the old implementation.
+**Auth.** One user from env vars, with an unsalted SHA-512 password hash and a Flask session. Every route of the API blueprint requires the login automatically (`before_request`); pages use `@login_required`. The session cookie is `SameSite=Lax`, which still allows GET from other sites, so a GET route must never change anything.
+
+**Routing.** API routes have no prefix (`/list`, `/download`, `POST /reformat` for both rename and move, ...). Unknown URLs redirect to `/index?notfound=true` instead of returning a 404.
+
+**Chunked uploads** (`routes/api/chunked.py`): `/upload/initiate` → `/upload/chunk` → `/upload/complete` → poll `/upload/status`. State lives on disk in `UPLOAD_FOLDER/.partial/<upload_id>/` (`metadata.json` plus chunk files), because production runs 2 uWSGI processes with 4 threads each. Don't keep upload state in memory; guard metadata read-modify-write with the `flock`-based `_get_lock`. `/upload/complete` only starts a background merge thread and returns 202; the merge verifies the SHA-256 and atomically renames into place, and failures surface only through `/upload/status`. Partial uploads expire after 24h. The lock file is created only by `/upload/initiate`: on Docker for Mac, `flock` doesn't work on a file that many requests create at once. `_get_lock` and `_load_metadata` raise `UploadNotFound` for unknown or cancelled uploads and never recreate the folder; it is an `ApiError` with status 404.
 
 ## Frontend (`app/static/scripts`)
 
 **Plain global scripts, not modules.** Flask-Assets (`routes/assets.py`) concatenates `index/*.js`, `index/ui/*.js` and `index/utils/*.js`, in that order, into one bundle in the gitignored `static/gen/`. All functions and constants share the global scope: no `import`/`export`, no duplicate top-level names, and top-level code can't use `const`/`let` values from files later in the bundle. New files in those folders are picked up automatically. `scripts/external/` holds vendored minified libraries (marked, DOMPurify, highlight.js, js-sha256).
 
-- `index/script.js`: `reloadFilesRequest()` is the central refresh (file list, folder tree, usage bar). Current path, sort order and modal state live in URL query parameters, managed by `utils/page.js`.
-- `index/upload.js`: the upload queue. `filesToProcessList` items carry state flags (`waitingfor`, `alreadydone`, `replaceerror`, `storageerror`, `cancelled`), and `processUploadQueue()` drains ready items one at a time. `waitingfor` means the file already exists and needs the user to confirm replacement. Files over 10 MB use the chunked flow, smaller ones a single `/upload/file` request; both are hashed client-side first.
-- `index/ui/functions.js`: DOM generation for the file list, tree and modals.
+- `index/script.js`: page start and all the global listeners. `reloadFilesRequest()` is the central refresh (file list, folder tree, usage bar); an older refresh never overwrites a newer one.
+- `index/utils/page.js`: the open folder and the sort order live in URL query parameters. `openFolder()` adds to the browser history, a refresh never does.
+- `index/ui/modals.js`: open and close windows only with `openModal()`/`closeModal()`, which keep the browser history right (going back closes the window). Elements with `data-close-modal` close them.
+- `index/ui/dragDrop.js`: `makeDropTarget()` for anything that files can be dropped on.
+- `index/upload.js`: the upload queue. Each item of `filesToProcessList` has exactly one `status` (`UPLOAD_STATUS`), changed only through `setUploadStatus()`, which also redraws the row and the buttons. `processUploadQueue()` uploads the `queued` items one at a time. Every run has its own `AbortController`: once aborted, that run must not touch the item again, because it may already be back in the queue. Files over 10 MB use the chunked flow, smaller ones a single `/upload/file` request; both are hashed client-side first and send `relativePath` as the filename, so folder uploads keep their structure.
+- `index/ui/uploadList.js`: DOM for the upload list. Colors come from the `data-status` attribute in `style.css`.
+- `index/utils/api.js`: requests. The generic helpers at the end (`postJSON`, `sendWithProgress`, `withRetries`) throw a `RequestError` with a `retryable` flag.
+- `index/ui/files.js`, `index/ui/navigation.js`: file list, selection and order; path bar, tree and usage bar.
 
-`server/config/nginx.conf` caps request bodies at 20M, so the chunk size (5 MB) and the single-request threshold (10 MB) must stay below that.
+File names can contain anything: build the DOM with `createElement()` from `page.js` (strings become text), never with `innerHTML`.
 
-**JS tests** load the real scripts into the global scope with `loadScript()` from `tests/js/helpers/load.js`. Top-level `const`/`let` bindings aren't on `globalThis`, so read them with `getGlobal("name")`; stub functions from other files on `globalThis`.
+`server/config/nginx.conf` caps request bodies at 20M, so the chunk size (5 MB) and the single-request threshold (10 MB) must stay below that. It also limits the login attempts. The README contains a copy of it and of `.env.example`: keep them the same.
+
+**JS tests** load the real scripts into the global scope with `loadScript()` from `tests/js/helpers/load.js`. Top-level `const`/`let` bindings aren't on `globalThis`, so read them with `getGlobal("name")`; stub functions from other files on `globalThis`. `tests/js/helpers/uploads.js` has a fake server that answers both `fetch` and `XMLHttpRequest`; `tests/js/helpers/page.js` loads the real `index.html` with all the scripts.
 
 ## Translations
 
-UI strings live in `app/lang/en.json` and `it.json`, which must have the same keys. Templates read them as `translations["key"]`, scripts as `TRANSLATIONS.key` (injected in `index.html`). The language comes from the `?lang=` parameter, then the session, then `DEFAULT_LANG`.
+UI strings live in `app/lang/en.json` and `it.json`, which must have the same keys. Templates read them as `translations["key"]`, scripts as `TRANSLATIONS.key` (injected in `index.html`). They are loaded when the server starts, so restart the dev server after changing them. The language comes from the `?lang=` parameter, then the session, then `DEFAULT_LANG`.
