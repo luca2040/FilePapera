@@ -49,7 +49,7 @@ function createUploadItem(file, basePath) {
     file: file,
     path: basePath,
     // Files that come from a folder keep their position inside of it
-    relativePath: file.webkitRelativePath || file.name,
+    relativePath: file.droppedPath || file.webkitRelativePath || file.name,
     status: UPLOAD_STATUS.QUEUED,
     error: null,
     abortController: null,
@@ -96,6 +96,11 @@ function cancelUploads(items) {
       setUploadStatus(item, UPLOAD_STATUS.CANCELLED);
       abortController?.abort();
     });
+}
+
+function addToUploadList(items) {
+  filesToProcessList = filesToProcessList.concat(items);
+  displayUploadList();
 }
 
 function removeUpload(item) {
@@ -338,9 +343,7 @@ async function onFileSelect(basePath, files) {
     preparingRow.remove();
   }
 
-  filesToProcessList = filesToProcessList.concat(items);
-  displayUploadList();
-
+  addToUploadList(items);
   await processUploadQueue();
 }
 
@@ -370,55 +373,45 @@ async function checkAvailability(items) {
   return items;
 }
 
-// To parse user input
-function readWebKitEntry(item, path = "") {
-  return new Promise((resolve, reject) => {
-    if (item.isFile) {
-      item.file(
-        (file) => resolve([file]),
-        (error) => reject(error)
-      );
-    } else if (item.isDirectory) {
-      const dirReader = item.createReader();
-      dirReader.readEntries((entries) => {
-        const promises = entries.map((entry) =>
-          readWebKitEntry(entry, path + item.name + "/")
-        );
-        Promise.all(promises)
-          .then((results) => {
-            resolve(results.flat());
-          })
-          .catch((err) => {
-            alert(TRANSLATIONS.error_reading_file);
-            window.location.reload();
-            reject(err);
-          });
-      });
-    } else {
-      resolve([]);
-    }
-  });
-}
-
-// When user drags files into the specified filepath, trigger the event and upload files. Function called externally by container
-async function uploadFilesFromDragEvent(event, filepath) {
-  let files = [];
-
-  const items = event.dataTransfer.items;
-  const promises = [];
-
-  for (const item_ of items) {
-    const item = item_.webkitGetAsEntry();
-    if (item) {
-      promises.push(readWebKitEntry(item));
-    }
+// Returns all the files of a dropped file or folder, also from its subfolders.
+// The browser doesn't set webkitRelativePath on them, so their path is saved in droppedPath
+async function readDroppedEntry(entry) {
+  if (entry.isFile) {
+    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+    file.droppedPath = entry.fullPath.replace(/^\/+/, "");
+    return [file];
   }
 
-  const results = await Promise.all(promises);
-  files = results.flat();
+  // Some browsers return at most 100 elements at a time, so read until there is nothing left
+  const reader = entry.createReader();
+  const children = [];
+  let batch;
+  do {
+    batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    children.push(...batch);
+  } while (batch.length > 0);
 
-  const fileButton = document.getElementById("upload-file-button");
-  fileButton.click();
+  return (await Promise.all(children.map(readDroppedEntry))).flat();
+}
+
+// Uploads the files and folders dropped by the user to the given path
+async function uploadFilesFromDragEvent(event, filepath) {
+  // To be read before waiting for anything, the browser clears the event right after it
+  const entries = Array.from(event.dataTransfer.items, (item) =>
+    item.webkitGetAsEntry()
+  ).filter((entry) => entry);
+
+  document.getElementById("upload-file-button").click();
+
+  let files;
+  try {
+    files = (await Promise.all(entries.map(readDroppedEntry))).flat();
+  } catch (error) {
+    console.error(error);
+    addToUploadList([createBlockedItem(TRANSLATIONS.error_reading_file)]);
+    return;
+  }
+
   await onFileSelect(filepath, files);
 }
 

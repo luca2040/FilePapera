@@ -201,6 +201,80 @@ describe("folders", () => {
   });
 });
 
+describe("drag and drop", () => {
+  // Like the browser, a folder gives its content a few elements at a time
+  const fileEntry = (path) => ({
+    isFile: true,
+    fullPath: path,
+    file: (resolve) => resolve(makeFile(path)),
+  });
+  const folderEntry = (path, children) => ({
+    isDirectory: true,
+    fullPath: path,
+    createReader: () => {
+      const left = [...children];
+      return { readEntries: (resolve) => resolve(left.splice(0, 100)) };
+    },
+  });
+  const drop = (entries, path = "/") => {
+    const items = entries.map((entry) => ({ webkitGetAsEntry: () => entry }));
+    return getGlobal("uploadFilesFromDragEvent")({ dataTransfer: { items } }, path);
+  };
+
+  beforeEach(() => {
+    document.body.insertAdjacentHTML("beforeend", '<button id="upload-file-button">');
+  });
+
+  it("keeps the structure of the folders", async () => {
+    const server = mockServer();
+
+    await drop([
+      folderEntry("/photos", [
+        fileEntry("/photos/a.jpg"),
+        folderEntry("/photos/2024", [fileEntry("/photos/2024/a.jpg")]),
+        folderEntry("/photos/empty", []),
+      ]),
+      fileEntry("/alone.txt"),
+    ]);
+
+    expect(uploadedNames(server)).toEqual([
+      "photos/a.jpg",
+      "photos/2024/a.jpg",
+      "alone.txt",
+    ]);
+    expect(statuses()).toEqual(["done", "done", "done"]);
+  });
+
+  it("reads all the files of a big folder", async () => {
+    mockServer();
+    const files = Array.from({ length: 250 }, (_, i) => fileEntry(`/big/${i}`));
+    await drop([folderEntry("/big", files)]);
+    expect(list().map((item) => item.relativePath)).toEqual(
+      files.map((file) => file.fullPath.slice(1))
+    );
+  });
+
+  it("opens the upload window before reading the files", async () => {
+    mockServer();
+    const opened = vi.fn();
+    document.getElementById("upload-file-button").onclick = opened;
+    const run = drop([fileEntry("/a")]);
+    expect(opened).toHaveBeenCalledTimes(1);
+    await run;
+  });
+
+  it("shows an error if a file can't be read, and uploads nothing", async () => {
+    const server = mockServer();
+    const broken = { ...fileEntry("/dir/b"), file: (_, reject) => reject(new Error("no")) };
+
+    await drop([folderEntry("/dir", [fileEntry("/dir/a"), broken])]);
+
+    expect(statuses()).toEqual(["blocked"]);
+    expect(list()[0].row.container.textContent).toContain("Error reading the file.");
+    expect(server.requests).toEqual([]);
+  });
+});
+
 describe("cancel and retry", () => {
   it("cancels everything that is pending, and nothing else", async () => {
     const paused = pausedAnswer();
