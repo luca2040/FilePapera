@@ -9,7 +9,7 @@ def minify_js(_in, out, **kwargs):
     out.write(jsmin(_in.read(), quote_chars="'\"`"))
 
 
-def compile_assets(app):
+def register_assets(app):
     static_dir = os.path.join(os.path.dirname(__file__), "..", "static")
 
     assets = Environment(app)
@@ -66,14 +66,10 @@ def compile_assets(app):
     assets.register("login_scripts", js_login_bundle)
     assets.register("external_scripts", js_external_bundle)
 
-    # Force an initial build at startup so the files are ready for the first
-    # request, but skip it while running the test suite.
-    if os.environ.get("TESTING") != "1":
-        for bundle in (
-            style_main_bundle,
-            style_external_bundle,
-            js_main_bundle,
-            js_login_bundle,
-            js_external_bundle,
-        ):
-            bundle.build(force=True)
+    return assets
+
+
+def build_assets(assets):
+    """Builds all the files, so that they are ready for the first request"""
+    for bundle in assets:
+        bundle.build(force=True)

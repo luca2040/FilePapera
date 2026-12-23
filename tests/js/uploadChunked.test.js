@@ -221,3 +221,15 @@ describe("computeFileHash", () => {
     await expect(hash).rejects.toThrow();
   });
 });
+
+it("stays cancelled if the server answers after the cancel", async () => {
+  const paused = pausedAnswer({ body: { status: "completed" } });
+  const server = mockServer({ "/upload/status": paused.handler });
+  const run = select([makeBigFile("a")]);
+  await vi.waitFor(() => expect(server.to("/upload/status")).toHaveLength(1));
+
+  getGlobal("cancelUploads")(list());
+  paused.release();
+  await run;
+  expect(statuses()).toEqual(["cancelled"]);
+});

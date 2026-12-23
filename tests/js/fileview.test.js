@@ -104,6 +104,39 @@ describe("content", () => {
     expect(content().textContent).toBe(TRANSLATIONS.error_loading_file);
   });
 
+  it("of an image appears when it's loaded", async () => {
+    await openPage({ "/": [] });
+    preview("a.png");
+    const image = content().querySelector("img");
+    expect(image.style.display).toBe("none");
+    expect(content().querySelector(".loading-container")).not.toBeNull();
+    image.onload();
+    expect(image.style.display).toBe("block");
+    expect(content().querySelector(".loading-container")).toBeNull();
+
+    preview("broken.png");
+    content().querySelector("img").onerror();
+    expect(content().textContent).toBe(TRANSLATIONS.error_loading_image);
+  });
+
+  it("of a pdf is asked as a pdf, and appears when it's loaded", async () => {
+    await openPage({ "/": [] });
+    preview("a.pdf");
+    const frame = content().querySelector("iframe");
+    const { searchParams } = new URL(frame.src);
+    expect(Object.fromEntries(searchParams)).toEqual({ filepath: "/a.pdf", pdf: "true" });
+    expect(frame.style.display).toBe("none");
+    frame.onload();
+    expect(frame.style.display).toBe("block");
+    expect(content().querySelector(".loading-container")).toBeNull();
+  });
+
+  it("is not opened for other files", async () => {
+    await openPage({ "/": [] });
+    preview("a.zip");
+    expect(isOpen("view-file")).toBe(false);
+  });
+
   it("of files with special characters is requested correctly", async () => {
     await openPage({ "/": [] });
     preview("a+b & 100%.png");

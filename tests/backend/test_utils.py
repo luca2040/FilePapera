@@ -38,7 +38,7 @@ def test_names_on_disk_never_change(name, encoded_name):
     assert decode_name(encoded_name) == name
 
 
-@pytest.mark.parametrize("name", [".partial", ".upload-1.tmp", "notes.txt", "YQ", "_w~~"])
+@pytest.mark.parametrize("name", [".partial", ".upload-1.tmp", "notes.txt", "YQ", "_w~~", "Y.Q~~"])
 def test_decode_rejects_names_not_created_by_the_server(name):
     with pytest.raises(ValueError):
         decode_name(name)

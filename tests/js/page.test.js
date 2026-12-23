@@ -52,6 +52,22 @@ describe("helpers", () => {
   });
 });
 
+describe("failed requests", () => {
+  it.each([
+    [0, true],
+    [429, true],
+    [500, true],
+    [502, true],
+    [400, false],
+    [401, false],
+    [404, false],
+    [507, false], // The storage is full, trying again would not help
+  ])("with status %i can be retried: %s", (status, retryable) => {
+    const RequestError = getGlobal("RequestError");
+    expect(new RequestError("Error", status).retryable).toBe(retryable);
+  });
+});
+
 describe("file names", () => {
   const evil = '<img src=x onerror="alert(1)">.txt';
 
@@ -191,6 +207,133 @@ describe("navigation", () => {
   });
 });
 
+describe("errors", () => {
+  it("of the network are shown, but not when leaving the page", async () => {
+    let isWorking = true;
+    await openPage(
+      { "/": [] },
+      {
+        handlers: {
+          "/list": () => {
+            if (!isWorking) throw new TypeError("Failed to fetch");
+            return { body: { files: [] } };
+          },
+        },
+      }
+    );
+    isWorking = false;
+    vi.useFakeTimers();
+    try {
+      await getGlobal("reloadFilesRequest")();
+      vi.advanceTimersByTime(900);
+      expect(alert).not.toHaveBeenCalled(); // By now the browser has left the page
+      vi.advanceTimersByTime(200);
+      expect(alert).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(TRANSLATIONS.network_error)
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("of an expired session go to the login", async () => {
+    const answer = { status: 200, body: { files: [] } };
+    await openPage({}, { handlers: { "/list": () => answer } });
+    Object.assign(answer, { status: 401, body: { error: "Unauthorized access." } });
+    // jsdom can't change page, and says it with an error
+    const navigation = vi.fn();
+    jsdom.virtualConsole.once("jsdomError", ({ message }) => navigation(message));
+    await getGlobal("reloadFilesRequest")();
+    await settle();
+    expect(navigation).toHaveBeenCalledWith(expect.stringContaining("navigation"));
+    expect(alert).not.toHaveBeenCalled();
+  });
+});
+
+describe("path bar, tree and sidebar", () => {
+  const folders = {
+    "/": [folder("/a"), folder("/z")],
+    "/a": [folder("/a/b")],
+    "/a/b": [file("/a/b/c.txt")],
+    "/z": [],
+  };
+  const path = () => new URLSearchParams(location.search).get("path");
+
+  it("open the folders", async () => {
+    await openPage(folders, { url: "/index?path=/a/b" });
+    const bar = Array.from(document.querySelectorAll(".path-folder"));
+    expect(bar.map((span) => span.textContent)).toEqual(["/", "a", "b"]);
+
+    document.querySelector(".file-path-return").click();
+    expect(path()).toBe("/a");
+    await vi.waitFor(() => expect(names()).toEqual(["b"]));
+    document.querySelectorAll(".path-folder")[0].click();
+    expect(path()).toBe("/");
+    await vi.waitFor(() => expect(names()).toEqual(["a", "z"]));
+    expect(document.querySelector(".file-path-return")).toBeNull();
+
+    await getGlobal("openFolder")("/a");
+    Array.from(document.querySelectorAll("#main-node-group .node")).at(-1).click();
+    expect(path()).toBe("/z");
+  });
+
+  it("the not found page has a button to go to the main folder", async () => {
+    await openPage(folders, { url: "/index?path=/gone" });
+    document.querySelector(".file-path-return").click();
+    await vi.waitFor(() => expect(names()).toEqual(["a", "z"]));
+  });
+
+  it("the sidebar closes with a click outside of it", async () => {
+    await openPage(folders);
+    const isActive = () =>
+      document.querySelector(".sidebar").classList.contains("active");
+    // jsdom doesn't run the scripts in the attributes of the html
+    document.querySelector(".menu-btn").onclick = getGlobal("toggleSidebar");
+    document.querySelector(".menu-btn").click();
+    expect(isActive()).toBe(true);
+    document.querySelector(".tree").click();
+    expect(isActive()).toBe(true);
+    byId("main-total-div").click();
+    expect(isActive()).toBe(false);
+
+    document.querySelector(".menu-btn").click();
+    window.dispatchEvent(new Event("resize")); // The window of jsdom is wide
+    expect(isActive()).toBe(false);
+  });
+});
+
+describe("downloading", () => {
+  it("downloads the file of the row", async () => {
+    await openPage({ "/": [file("/a+b.txt")] });
+    let url;
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+      url = new URL(this.href);
+    });
+    clickAction("a+b.txt", 0);
+    expect(url.pathname).toBe("/download");
+    expect(url.searchParams.get("filepath")).toBe("/a+b.txt");
+  });
+});
+
+describe("uploading", () => {
+  it.each(["file", "folder"])("the selected %s to the open folder", async (type) => {
+    const server = await openPage({ "/a": [], "/": [] }, { url: "/index?path=/a" });
+    vi.spyOn(globalThis, "computeFileHash").mockResolvedValue("a".repeat(64));
+    byId("upload-file-button").click();
+    expect(isOpen("upload-file")).toBe(true);
+
+    const input = byId(`${type}-selection-input`);
+    const opened = vi.spyOn(input, "click").mockImplementation(() => {});
+    byId(`${type}-selection-input-button`).click();
+    expect(opened).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(input, "files", { value: [new File(["x"], "new.txt")] });
+    input.onchange();
+    await vi.waitFor(() => expect(server.to("/upload/file")).toHaveLength(1));
+    expect(server.to("/upload/file")[0].params.path).toBe("/a");
+  });
+});
+
 describe("selection", () => {
   const content = ["a", "b", "c", "d"].map((name) => file(`/${name}`));
 
@@ -235,8 +378,10 @@ describe("windows", () => {
     history.pushState(null, "", "/index?path=/&here");
     clickAction("dir", 1);
     const close = document.querySelector("#file-rename-modal [data-close-modal]");
+    const back = vi.spyOn(history, "back");
     close.click();
     close.click();
+    expect(back).toHaveBeenCalledTimes(1);
     await settle();
     expect(location.search).toBe("?path=/&here");
     expect(history.state).toBeNull();
@@ -323,6 +468,30 @@ describe("deleting", () => {
     expect(server.to("/delete").map(({ params }) => params.target)).toEqual(["/a", "/c"]);
   });
 
+  it("stops and shows the error if one can't be deleted", async () => {
+    const server = await openPage(
+      { "/": content() },
+      { handlers: { "/delete": () => ({ status: 500, body: { error: "Server error" } }) } }
+    );
+    const requests = server.to("/list").length;
+    click("a");
+    click("b", { ctrlKey: true });
+    press("Delete");
+    byId("delete-file-save").click();
+    await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    expect(server.to("/delete")).toHaveLength(1);
+    expect(server.to("/list").length).toBeGreaterThan(requests);
+  });
+
+  it("can be cancelled", async () => {
+    const server = await openPage({ "/": [folder("/dir")] });
+    clickAction("dir", 2);
+    expect(byId("delete-file-title").textContent).toBe(TRANSLATIONS.delete_folder);
+    byId("delete-file-cancel").click();
+    expect(isOpen("delete-file")).toBe(false);
+    expect(server.to("/delete")).toEqual([]);
+  });
+
   it("ignores the key when there is nothing to delete", async () => {
     await openPage({ "/": content() });
     press("Delete");
@@ -337,11 +506,13 @@ describe("deleting", () => {
 });
 
 describe("moving", () => {
-  const drop = (element, types = ["text/plain"]) => {
-    const event = new Event("drop", { bubbles: true, cancelable: true });
-    event.dataTransfer = { types, items: [] };
+  const drag = (type, element, types = ["text/plain"]) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    event.dataTransfer = { types, items: [], setDragImage: vi.fn() };
     element.dispatchEvent(event);
+    return event;
   };
+  const drop = (element, types) => drag("drop", element, types);
   const content = [folder("/dir"), file("/a"), file("/b"), file("/c")];
 
   it("moves the selected files, and lists the ones already there", async () => {
@@ -366,6 +537,53 @@ describe("moving", () => {
     expect(byId("delete-file-name").textContent).toBe("a");
     expect(byId("delete-file-cancel").style.display).toBe("none");
     byId("delete-file-save").click();
+    expect(isOpen("delete-file")).toBe(false);
+  });
+
+  it("selects the dragged file, and shows its image", async () => {
+    await openPage({ "/": content });
+    click("a");
+    const { dataTransfer } = drag("dragstart", row("b"));
+    expect(selected()).toEqual(["b"]);
+    const [image] = dataTransfer.setDragImage.mock.calls[0];
+    expect(image.textContent).toContain("b");
+    expect(image.children).toHaveLength(1);
+    await settle();
+    expect(image.isConnected).toBe(false);
+
+    // Dragging one of the selected files moves all of them
+    click("a", { ctrlKey: true });
+    const stack = drag("dragstart", row("a")).dataTransfer.setDragImage.mock.calls[0][0];
+    expect(selected()).toEqual(["a", "b"]);
+    expect(stack.children).toHaveLength(2);
+  });
+
+  it("highlights where the files can be dropped", async () => {
+    await openPage({ "/": content });
+    const info = row("dir").querySelector(".file-info");
+    const isHighlighted = () => row("dir").classList.contains("dragged-over");
+
+    click("a");
+    // The browser allows the drop only if the event is prevented
+    expect(drag("dragover", info).defaultPrevented).toBe(true);
+    expect(isHighlighted()).toBe(true);
+    drag("dragleave", info);
+    expect(isHighlighted()).toBe(false);
+
+    expect(drag("dragover", byId("main-files-div")).defaultPrevented).toBe(false);
+    expect(drag("dragover", byId("main-files-div"), ["Files"]).defaultPrevented).toBe(true);
+
+    click("dir");
+    expect(drag("dragover", info).defaultPrevented).toBe(false);
+    expect(isHighlighted()).toBe(false);
+  });
+
+  it("shows the other errors", async () => {
+    const answer = () => ({ status: 500, body: { error: "Server error" } });
+    await openPage({ "/": content }, { handlers: { "/reformat": answer } });
+    click("a");
+    drop(row("dir").querySelector(".file-info"));
+    await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
     expect(isOpen("delete-file")).toBe(false);
   });
 

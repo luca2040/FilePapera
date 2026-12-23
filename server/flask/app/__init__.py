@@ -55,7 +55,7 @@ def create_app():
     app = Flask(__name__)
     app.config.from_object("config")
 
-    from .routes.assets import compile_assets
+    from .routes.assets import build_assets, register_assets
     from .routes import routes
     from .routes.auth import auth
     from .routes.api import api
@@ -73,9 +73,7 @@ def create_app():
 
     app.config["TRANSLATIONS_OBJ"] = translations_obj
 
-    # Registers the bundles and the Jinja "assets" tag (the initial build is
-    # skipped while running the test suite).
-    compile_assets(app)
+    assets = register_assets(app)
 
     app.register_blueprint(auth.bp)
     app.register_blueprint(api.bp)
@@ -83,7 +81,9 @@ def create_app():
     routes.register_routes(app)
     app.after_request(_add_security_headers)
 
+    # The tests create the app many times, and do these things only when needed
     if os.environ.get("TESTING") != "1":
+        build_assets(assets)
         _clean_interrupted_uploads(app)
 
         cleanup_thread = threading.Thread(target=_periodic_cleanup, args=(app,), daemon=True)
