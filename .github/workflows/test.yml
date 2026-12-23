@@ -2,9 +2,14 @@ name: test suite
 
 on:
   push:
-    branches: [main, 'github-tests']
+    branches: ['github-tests']
   pull_request:
     branches: [main]
+  # On main they are run by docker-image.yml, before publishing
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   backend:
