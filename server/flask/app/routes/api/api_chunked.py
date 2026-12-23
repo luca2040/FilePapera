@@ -10,7 +10,6 @@ import fcntl
 from pathlib import Path
 from typing import Optional
 from flask import current_app
-from urllib.parse import unquote_plus
 from contextlib import contextmanager
 from functools import wraps
 
@@ -236,7 +235,7 @@ def _merge_upload_worker(app, upload_id: str) -> None:
                 meta = _load_metadata(upload_id)
 
             enc = current_app.config["FILENAME_ENCODER"]
-            target_path = unquote_plus(meta["target_path"]).lstrip("/")
+            target_path = meta["target_path"].lstrip("/")
             full_target = os.path.join(
                 current_app.config["UPLOAD_FOLDER"], target_path, meta["filename"]
             )

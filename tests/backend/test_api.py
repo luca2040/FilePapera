@@ -5,6 +5,8 @@ import threading
 import zipfile
 import time
 
+import pytest
+
 MAX_STORAGE = 10 * 1024 * 1024
 
 
@@ -785,3 +787,66 @@ def test_upload_file_inside_folder(auth_client):
     assert response.status_code == 200
     response = auth_client.get("/download?filepath=/folder/sub/a.txt")
     assert response.data == b"nested"
+
+
+# ---------------------------------------------------------------------------
+# Names with characters that have a meaning in urls
+# ---------------------------------------------------------------------------
+
+SPECIAL_NAMES = ["a+b", "100%20", "a%2Fb", "50% off", "c d", "q?x=1&y#z", "perché"]
+
+
+@pytest.mark.parametrize("name", SPECIAL_NAMES)
+def test_special_names_work_everywhere(auth_client, name):
+    folder = f"/{name}"
+    path = f"{folder}/{name}.txt"
+
+    def names(path):
+        listing = auth_client.get("/list", query_string={"path": path}).get_json()
+        return _file_names(listing)
+
+    response = auth_client.post(
+        "/new/folder", query_string={"path": "/", "name": name}
+    )
+    assert response.status_code == 200
+    assert names("/") == [name]
+
+    response = auth_client.post(
+        "/upload/file",
+        query_string={"path": folder},
+        data={"file": (io.BytesIO(b"content"), f"{name}.txt")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    _upload_chunked(auth_client, f"{name}.bin", b"chunks", target_path=folder)
+    assert names("/") == [name]
+    assert names(folder) == [f"{name}.bin", f"{name}.txt"]
+
+    for file_path, content in [(path, b"content"), (f"{folder}/{name}.bin", b"chunks")]:
+        response = auth_client.get("/download", query_string={"filepath": file_path})
+        assert response.data == content
+
+    response = auth_client.get(
+        "/reformat", query_string={"old_path": path, "new_path": f"/{name}.moved"}
+    )
+    assert response.status_code == 200
+    assert names("/") == [name, f"{name}.moved"]
+
+    for target in (f"/{name}.moved", folder):
+        response = auth_client.delete("/delete", query_string={"target": target})
+        assert response.status_code == 200
+    assert names("/") == []
+
+
+def test_delete_and_rename_do_not_touch_similar_names(auth_client):
+    _upload(auth_client, "a+b", b"plus")
+    _upload(auth_client, "a b", b"space")
+
+    auth_client.get("/reformat", query_string={"old_path": "/a+b", "new_path": "/new"})
+    assert auth_client.get("/download?filepath=/a%20b").data == b"space"
+    assert auth_client.get("/download?filepath=/new").data == b"plus"
+
+    _upload(auth_client, "a+b", b"plus")
+    auth_client.delete("/delete", query_string={"target": "/a+b"})
+    listing = auth_client.get("/list?path=/").get_json()
+    assert _file_names(listing) == ["a b", "new"]

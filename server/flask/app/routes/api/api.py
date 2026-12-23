@@ -8,7 +8,7 @@ import uuid
 import zipstream
 import shutil
 from flask import Blueprint, request, current_app, jsonify, Response
-from urllib.parse import unquote_plus, quote
+from urllib.parse import quote
 
 from app.routes.auth.auth_utils import login_required
 from .api_utils import list_dir, check_valid_path, get_storage_size, generate_large_file
@@ -35,7 +35,6 @@ def list_files_and_folders():
 
         enc = current_app.config["FILENAME_ENCODER"]
 
-        folder = unquote_plus(folder)
         folder_path = os.path.join(current_app.config["UPLOAD_FOLDER"], folder)
 
         folder_path = enc.encode(folder_path)
@@ -120,8 +119,8 @@ def create_folder():
     try:
         enc = current_app.config["FILENAME_ENCODER"]
 
-        path = unquote_plus(path).lstrip("/")
-        folder_name = unquote_plus(folder_name).lstrip("/")
+        path = path.lstrip("/")
+        folder_name = folder_name.lstrip("/")
 
         full_path = os.path.join(current_app.config["UPLOAD_FOLDER"], path, folder_name)
         full_path = enc.encode(full_path)
@@ -145,7 +144,7 @@ def upload_file():
     try:
         enc = current_app.config["FILENAME_ENCODER"]
 
-        path = unquote_plus(path).lstrip("/")
+        path = path.lstrip("/")
         full_path = os.path.join(current_app.config["UPLOAD_FOLDER"], path)
 
         if "file" not in request.files:
@@ -368,8 +367,6 @@ def rename_or_move():
     try:
         enc = current_app.config["FILENAME_ENCODER"]
 
-        old_path = unquote_plus(old_path)
-        new_path = unquote_plus(new_path)
         old_path = os.path.join(
             current_app.config["UPLOAD_FOLDER"], old_path.lstrip("/")
         )
@@ -419,7 +416,6 @@ def download_file():
         if not filepath:
             return jsonify({"error": "Filepath not provided"}), 400
 
-        filepath = unquote_plus(filepath)
         filepath = filepath.lstrip("/")
 
         if os.path.dirname(filepath):
@@ -504,7 +500,7 @@ def delete_file_or_folder():
         if not target:
             return jsonify({"error": "File or folder not found"}), 404
 
-        target = unquote_plus(target).lstrip("/")
+        target = target.lstrip("/")
 
         target_path = os.path.join(current_app.config["UPLOAD_FOLDER"], target)
         target_path = enc.encode(target_path)
