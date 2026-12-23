@@ -1,5 +1,12 @@
 import os
 from flask_assets import Bundle, Environment
+from jsmin import jsmin
+
+
+def minify_js(_in, out, **kwargs):
+    """The jsmin filter of webassets doesn't know about template strings, and
+    removes the spaces inside of them"""
+    out.write(jsmin(_in.read(), quote_chars="'\"`"))
 
 
 def compile_assets(app):
@@ -33,13 +40,13 @@ def compile_assets(app):
         "scripts/index/*.js",
         "scripts/index/ui/*.js",
         "scripts/index/utils/*.js",
-        filters="jsmin",
+        filters=minify_js,
         output="gen/main.min.js",
     )
 
     js_login_bundle = Bundle(
         "scripts/login/*.js",
-        filters="jsmin",
+        filters=minify_js,
         output="gen/login.min.js",
     )
 

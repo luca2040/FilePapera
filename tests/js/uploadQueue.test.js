@@ -1,173 +1,381 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { getGlobal, loadScript } from "./helpers/load.js";
+import { getGlobal } from "./helpers/load.js";
+import {
+  button,
+  isVisible,
+  list,
+  loadUploadScripts,
+  makeBigFile,
+  makeFile,
+  mockServer,
+  pausedAnswer,
+  resetUploads,
+  statuses,
+  waitForStatuses,
+} from "./helpers/uploads.js";
 
-beforeAll(() => {
-  loadScript("index/upload.js");
-});
+const select = (files, path = "/") => getGlobal("onFileSelect")(path, files);
+const uploadedNames = (server) =>
+  server.to("/upload/file").map(({ data }) => data.get("file").name);
 
+beforeAll(loadUploadScripts);
 beforeEach(() => {
-  // Mimic the real updateUploadElement, which marks the item as done when
-  // the upload finishes.
-  globalThis.updateUploadElement = vi.fn(async (item) => {
-    item.alreadydone = true;
-  });
-  globalThis.reloadFilesRequest = vi.fn().mockResolvedValue(undefined);
+  resetUploads();
+  vi.spyOn(console, "error").mockImplementation(() => {});
 });
-
 afterEach(() => {
-  setUploadList([]);
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-function makeItem(id, overrides = {}) {
-  return {
-    id,
-    path: "/",
-    file: new File([""], "f.txt"),
-    waitingfor: false,
-    wasreplaced: false,
-    replaceerror: false,
-    alreadydone: false,
-    storageerror: false,
-    container: { scrollIntoView: vi.fn() },
-    ...overrides,
-  };
-}
+describe("queue", () => {
+  it("uploads the files one at a time and reloads the page list once", async () => {
+    let open = 0;
+    let maxOpen = 0;
+    const server = mockServer({
+      "/upload/file": async () => {
+        maxOpen = Math.max(maxOpen, ++open);
+        await Promise.resolve();
+        open--;
+      },
+    });
 
-function setUploadList(items) {
-  getGlobal("filesToProcessList").splice(0, Infinity, ...items);
-}
+    await select([makeFile("a"), makeFile("b"), makeFile("c")]);
 
-describe("getNextReadyFile", () => {
-  it("returns the first ready file", () => {
-    setUploadList([
-      makeItem(1, { waitingfor: true }),
-      makeItem(2),
-      makeItem(3, { alreadydone: true }),
-    ]);
-    expect(getGlobal("getNextReadyFile")().id).toBe(2);
+    expect(uploadedNames(server)).toEqual(["a", "b", "c"]);
+    expect(maxOpen).toBe(1);
+    expect(statuses()).toEqual(["done", "done", "done"]);
+    expect(reloadFilesRequest).toHaveBeenCalledTimes(1);
   });
 
-  it("returns undefined when nothing is ready", () => {
-    setUploadList([
-      makeItem(1, { waitingfor: true }),
-      makeItem(2, { replaceerror: true }),
-      makeItem(3, { storageerror: true }),
-      makeItem(4, { alreadydone: true }),
-    ]);
-    expect(getGlobal("getNextReadyFile")()).toBeUndefined();
+  it("does nothing when no file is selected", async () => {
+    const server = mockServer();
+    await select([]);
+    expect(server.requests).toEqual([]);
+    expect(list()).toEqual([]);
+  });
+
+  it("uploads files added while others are uploading, without a second run", async () => {
+    const first = pausedAnswer();
+    const server = mockServer({
+      "/upload/file": ({ data }) => data.get("file").name === "a" && first.handler(),
+    });
+
+    const run = select([makeFile("a")]);
+    await waitForStatuses(["uploading"]);
+    await select([makeFile("b")]);
+    expect(statuses()).toEqual(["uploading", "queued"]);
+
+    first.release();
+    await run;
+    expect(uploadedNames(server)).toEqual(["a", "b"]);
+    expect(statuses()).toEqual(["done", "done"]);
+  });
+
+  it("uploads files added during the final reload", async () => {
+    mockServer();
+    reloadFilesRequest.mockImplementationOnce(() => select([makeFile("b")]));
+
+    await select([makeFile("a")]);
+
+    expect(statuses()).toEqual(["done", "done"]);
+    expect(getGlobal("isProcessing")).toBe(false);
+  });
+
+  it("shows the error of a failed file and continues with the others", async () => {
+    mockServer({
+      "/upload/file": ({ data }) =>
+        data.get("file").name === "a" && { status: 400, body: { error: "Disk broken" } },
+    });
+
+    await select([makeFile("a"), makeFile("b")]);
+
+    expect(statuses()).toEqual(["error", "done"]);
+    expect(list()[0].row.statusText.textContent).toBe("Disk broken");
+  });
+
+  it("does not reload the page list if nothing was uploaded", async () => {
+    mockServer({ "/upload/file": () => ({ status: 500 }) });
+    await select([makeFile("a")]);
+    expect(reloadFilesRequest).not.toHaveBeenCalled();
   });
 });
 
-describe("processUploadQueue", () => {
-  it("uploads ready files serially and reloads the list once", async () => {
-    const uploaded = [];
-    globalThis.updateUploadElement = async (item) => {
-      item.alreadydone = true;
-      uploaded.push(item.id);
-    };
+describe("check of the selected files", () => {
+  it("asks before overwriting, and overwrites only what was confirmed", async () => {
+    const server = mockServer({
+      "/upload/available-files": ({ data }) => ({
+        body: {
+          storageError: false,
+          responseJSON: data.data
+            .filter(({ filepath }) => !filepath.endsWith("new"))
+            .map(({ id }) => ({ id, isfile: true, isfolder: false })),
+        },
+      }),
+    });
 
-    setUploadList([makeItem(1), makeItem(2), makeItem(3)]);
+    await select([makeFile("old1"), makeFile("new"), makeFile("old2")]);
+    expect(statuses()).toEqual(["exists", "done", "exists"]);
+    expect(uploadedNames(server)).toEqual(["new"]);
 
-    await getGlobal("processUploadQueue")();
-
-    expect(uploaded).toEqual([1, 2, 3]);
-    expect(globalThis.reloadFilesRequest).toHaveBeenCalledTimes(1);
-    expect(getGlobal("uploadingFiles")).toBe(false);
-    expect(getGlobal("isProcessing")).toBe(false);
+    list()[2].row.retryButton.click();
+    await waitForStatuses(["exists", "done", "done"]);
+    expect(uploadedNames(server)).toEqual(["new", "old2"]);
   });
 
-  it("does not reload when nothing was uploaded", async () => {
-    setUploadList([]);
+  it("blocks a file with the same name of a folder", async () => {
+    const server = mockServer({
+      "/upload/available-files": ({ data }) => ({
+        body: {
+          storageError: false,
+          responseJSON: [{ id: data.data[0].id, isfile: false, isfolder: true }],
+        },
+      }),
+    });
 
-    await getGlobal("processUploadQueue")();
+    await select([makeFile("a")]);
 
-    expect(globalThis.updateUploadElement).not.toHaveBeenCalled();
-    expect(globalThis.reloadFilesRequest).not.toHaveBeenCalled();
+    expect(statuses()).toEqual(["blocked"]);
+    expect(list()[0].row.retryButton.hidden).toBe(true);
+    expect(["replace", "retry", "cancel"].map(button).some(isVisible)).toBe(false);
+    expect(server.to("/upload/file")).toEqual([]);
   });
 
-  it("does nothing when all files are blocked", async () => {
-    setUploadList([
-      makeItem(1, { waitingfor: true }),
-      makeItem(2, { replaceerror: true }),
-      makeItem(3, { storageerror: true }),
-      makeItem(4, { alreadydone: true }),
+  it("shows a single error when the storage is full", async () => {
+    mockServer({
+      "/upload/available-files": () => ({
+        body: { storageError: true, responseJSON: [] },
+      }),
+    });
+
+    await select([makeFile("a"), makeFile("b")]);
+
+    expect(statuses()).toEqual(["blocked"]);
+    expect(list()[0].row.container.textContent).toContain("Storage full");
+  });
+
+  it("uploads nothing if the check fails, without touching running uploads", async () => {
+    const running = pausedAnswer();
+    let checks = 0;
+    const server = mockServer({
+      "/upload/available-files": () =>
+        ++checks === 1
+          ? { body: { storageError: false, responseJSON: [] } }
+          : { status: 500 },
+      "/upload/file": running.handler,
+    });
+
+    const run = select([makeFile("a")]);
+    await waitForStatuses(["uploading"]);
+    await select([makeFile("b")]);
+    expect(statuses()).toEqual(["uploading", "blocked"]);
+
+    running.release();
+    await run;
+    expect(uploadedNames(server)).toEqual(["a"]);
+  });
+});
+
+describe("folders", () => {
+  it("keeps the subfolder of small and large files", async () => {
+    const server = mockServer();
+
+    await select(
+      [
+        makeFile("photos/2024/small.jpg", { folder: true }),
+        makeBigFile("photos/2024/big.mov", { folder: true }),
+      ],
+      "/dest"
+    );
+
+    const checked = server.to("/upload/available-files")[0].data.data;
+    expect(checked.map(({ filepath }) => filepath)).toEqual([
+      "/dest/photos/2024/small.jpg",
+      "/dest/photos/2024/big.mov",
     ]);
+    expect(uploadedNames(server)).toEqual(["photos/2024/small.jpg"]);
+    expect(server.to("/upload/initiate")[0].data).toMatchObject({
+      filename: "photos/2024/big.mov",
+      target_path: "/dest",
+    });
+  });
+});
 
-    await getGlobal("processUploadQueue")();
+describe("cancel and retry", () => {
+  it("cancels everything that is pending, and nothing else", async () => {
+    const paused = pausedAnswer();
+    const server = mockServer({
+      "/upload/available-files": ({ data }) => ({
+        body: {
+          storageError: false,
+          responseJSON: [{ id: data.data[3].id, isfile: true, isfolder: false }],
+        },
+      }),
+      "/upload/file": ({ data }) => data.get("file").name === "b" && paused.handler(),
+    });
 
-    expect(globalThis.updateUploadElement).not.toHaveBeenCalled();
-    expect(globalThis.reloadFilesRequest).not.toHaveBeenCalled();
+    const run = select(["a", "b", "c", "existing"].map((name) => makeFile(name)));
+    await waitForStatuses(["done", "uploading", "queued", "exists"]);
+    button("cancel").click();
+    expect(statuses()).toEqual(["done", "cancelled", "cancelled", "exists"]);
+    await run;
+
+    // The state must stay the same after the aborted upload ends
+    expect(statuses()).toEqual(["done", "cancelled", "cancelled", "exists"]);
+    expect(server.to("/upload/file")[1].xhr.aborted).toBe(true);
+    expect(uploadedNames(server)).toEqual(["a", "b"]);
+    expect(isVisible(button("cancel"))).toBe(false);
   });
 
-  it("skips blocked files and processes the ready ones", async () => {
-    const uploaded = [];
-    globalThis.updateUploadElement = async (item) => {
-      item.alreadydone = true;
-      uploaded.push(item.id);
-    };
+  it("retry all does not overwrite the files waiting for confirmation", async () => {
+    let shouldFail = true;
+    const server = mockServer({
+      "/upload/available-files": ({ data }) => ({
+        body: {
+          storageError: false,
+          responseJSON: [{ id: data.data[1].id, isfile: true, isfolder: false }],
+        },
+      }),
+      "/upload/file": () => shouldFail && { status: 400 },
+    });
 
-    setUploadList([makeItem(1, { waitingfor: true }), makeItem(2)]);
+    await select([makeFile("a"), makeFile("existing")]);
+    expect(statuses()).toEqual(["error", "exists"]);
+    expect([isVisible(button("retry")), isVisible(button("replace"))]).toEqual([true, true]);
 
-    await getGlobal("processUploadQueue")();
+    shouldFail = false;
+    button("retry").click();
+    await waitForStatuses(["done", "exists"]);
+    expect(isVisible(button("retry"))).toBe(false);
 
-    expect(uploaded).toEqual([2]);
-    expect(globalThis.reloadFilesRequest).toHaveBeenCalledTimes(1);
+    button("replace").click();
+    await waitForStatuses(["done", "done"]);
+    expect(uploadedNames(server)).toEqual(["a", "a", "existing"]);
   });
 
-  it("processes files that become ready while uploading", async () => {
-    const uploaded = [];
-    let runs = 0;
-    globalThis.updateUploadElement = async (item) => {
-      item.alreadydone = true;
-      uploaded.push(item.id);
-      runs += 1;
-      // While uploading the first file, a new one is queued
-      if (runs === 1) setUploadList([makeItem(2)]);
-    };
+  it("can retry right after cancelling, even before the old upload stopped", async () => {
+    const hash = pausedAnswer("b".repeat(64));
+    computeFileHash.mockImplementationOnce(hash.handler);
+    const server = mockServer();
 
-    setUploadList([makeItem(1)]);
+    const run = select([makeFile("a")]);
+    await waitForStatuses(["hashing"]);
+    list()[0].row.removeButton.click();
+    list()[0].row.retryButton.click();
+    expect(statuses()).toEqual(["queued"]);
 
-    await getGlobal("processUploadQueue")();
-
-    expect(uploaded).toEqual([1, 2]);
-    expect(globalThis.reloadFilesRequest).toHaveBeenCalledTimes(1);
+    hash.release();
+    await run;
+    expect(statuses()).toEqual(["done"]);
+    expect(server.to("/upload/file")).toHaveLength(1);
   });
 
-  it("scrolls the container into view before uploading", async () => {
-    const item = makeItem(1);
-    setUploadList([item]);
+  it("does not upload a file cancelled while hashing", async () => {
+    const hash = pausedAnswer("a".repeat(64));
+    computeFileHash.mockImplementationOnce(hash.handler);
+    const server = mockServer();
 
-    await getGlobal("processUploadQueue")();
+    const run = select([makeBigFile("a"), makeFile("b")]);
+    await waitForStatuses(["hashing", "queued"]);
+    list()[0].row.removeButton.click();
+    hash.release();
+    await run;
 
-    expect(item.container.scrollIntoView).toHaveBeenCalled();
+    expect(statuses()).toEqual(["cancelled", "done"]);
+    expect(server.to("/upload/initiate")).toEqual([]);
   });
 
-  it("ignores concurrent calls while processing", async () => {
-    const uploaded = [];
-    let release;
-    let firstCallDone;
+  it("removes a cancelled file from the list with a second click", async () => {
+    const paused = pausedAnswer();
+    mockServer({ "/upload/file": paused.handler });
 
-    globalThis.updateUploadElement = (item) => {
-      uploaded.push(item.id);
-      return new Promise((resolve) => {
-        release = () => {
-          item.alreadydone = true;
-          resolve();
-        };
-      });
-    };
+    const run = select([makeFile("a")]);
+    await waitForStatuses(["uploading"]);
+    const { removeButton, container } = list()[0].row;
+    removeButton.click();
+    expect(container.isConnected).toBe(true);
+    removeButton.click();
+    expect(container.isConnected).toBe(false);
+    expect(list()).toEqual([]);
+    await run;
+  });
 
-    setUploadList([makeItem(1)]);
-    const firstRun = getGlobal("processUploadQueue")();
-    firstCallDone = getGlobal("processUploadQueue")(); // should be ignored
+  it("reopening the window hides completed files but keeps the failed ones", async () => {
+    mockServer({
+      "/upload/file": ({ data }) => data.get("file").name === "a" && { status: 400 },
+    });
+    await select([makeFile("a"), makeFile("b")]);
+    getGlobal("clearFinishedUploads")();
+    expect(statuses()).toEqual(["error"]);
+  });
+});
 
-    await new Promise((r) => setTimeout(r, 0));
-    release();
+describe("list rows", () => {
+  it("shows the name of the file as text, not as html", async () => {
+    mockServer();
+    const name = "<img src=x onerror=alert(1)>.txt";
+    await select([makeFile(name)]);
+    const { container } = list()[0].row;
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector(".upload-row-name").textContent).toBe(name);
+  });
 
-    await Promise.all([firstRun, firstCallDone]);
+  it("shows the real progress, starting from zero in every phase", async () => {
+    const hash = pausedAnswer("a".repeat(64));
+    computeFileHash.mockImplementationOnce((file, onProgress) => {
+      onProgress(0.5);
+      return hash.handler();
+    });
+    const paused = pausedAnswer();
+    const server = mockServer({ "/upload/file": paused.handler });
 
-    expect(uploaded).toEqual([1]);
-    expect(getGlobal("isProcessing")).toBe(false);
+    const run = select([makeFile("a")]);
+    await waitForStatuses(["hashing"]);
+    const { progressBar, statusText } = list()[0].row;
+    expect(progressBar.style.transform).toBe("scaleX(0.5)");
+    expect(statusText.textContent).toBe("Checking 50%");
+
+    hash.release();
+    await waitForStatuses(["uploading"]);
+    expect(progressBar.style.transform).toBe("scaleX(0)");
+
+    await vi.waitFor(() => expect(server.to("/upload/file")).toHaveLength(1));
+    server.to("/upload/file")[0].progress(25);
+    expect(progressBar.style.transform).toBe("scaleX(0.25)");
+    expect(statusText.textContent).toBe("Uploading 25%");
+
+    paused.release();
+    await run;
+    expect(progressBar.style.transform).toBe("scaleX(1)");
+    expect(statusText.textContent).toBe("Uploaded");
+  });
+});
+
+describe("leaving the page", () => {
+  const leave = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it("asks for confirmation only while uploading, without cancelling anything", async () => {
+    const paused = pausedAnswer();
+    const server = mockServer({ "/upload/chunk": paused.handler });
+
+    expect(leave()).toBe(false);
+    const run = select([makeBigFile("a")]);
+    await vi.waitFor(() => expect(server.to("/upload/chunk")).toHaveLength(3));
+
+    // The user can still choose to stay
+    expect(leave()).toBe(true);
+    expect(server.to("/upload/cancel")).toEqual([]);
+
+    window.dispatchEvent(new Event("pagehide"));
+    expect(server.to("/upload/cancel")).toHaveLength(1);
+    expect(server.to("/upload/cancel")[0].options.keepalive).toBe(true);
+
+    paused.release();
+    await run;
+    expect(leave()).toBe(false);
   });
 });

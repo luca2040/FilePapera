@@ -1,3 +1,4 @@
+import io
 import os
 from pathlib import Path
 
@@ -95,3 +96,11 @@ def test_loaded_translations_are_complete(tmp_path):
 
     assert set(en.keys()) == set(it.keys())
     assert en["title_html"]
+
+
+def test_minify_js_keeps_spaces_in_strings():
+    from app.routes.assets import minify_js
+
+    out = io.StringIO()
+    minify_js(io.StringIO("const a = `${b} ${c} %`;  // comment\n"), out)
+    assert out.getvalue().strip() == "const a=`${b} ${c} %`;"

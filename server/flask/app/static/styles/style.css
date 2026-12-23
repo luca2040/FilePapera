@@ -253,8 +253,16 @@ body {
 .replace-files.file-input::before {
   font-family: "Font Awesome 6 Free";
   font-weight: 900;
-  content: "\f2f9";
+  content: "\f362";
   font-size: 18px;
+}
+
+.retry-files.file-input {
+  grid-column: 3;
+}
+
+.retry-files.file-input::before {
+  content: "\f2f9";
 }
 
 .upload-file.file-input:hover,
@@ -483,53 +491,90 @@ div[selected] {
   padding: 10px 20px;
   border-radius: 2px;
   border-bottom: 1px solid var(--border-color);
-  transition: background-size 0.5s ease, background-color 0.3s ease-in-out;
   gap: 2px;
-  background-size: 0% 100%;
-  background-repeat: no-repeat !important;
-}
-
-.file-container.modal-upload:not(.yellow-transparent-bg) {
   background: transparent;
-}
-
-.red-transparent-bg,
-.file-container.modal-upload.transparent-red {
-  background-color: var(--red-color-transparent-bg) !important;
-}
-
-.yellow-transparent-bg {
-  background-color: var(--yellow-color-transparent-bg);
 }
 
 .files.modal-upload .file-container.modal-upload:last-child {
   border-bottom: none;
 }
 
-.cancel-upload-btn {
-  margin-left: 8px;
-  padding: 2px 8px;
-  font-size: 0.8em;
-  background: var(--red-color-transparent);
-  color: var(--text-light);
-  border: none;
-  border-radius: 3px;
-  cursor: pointer;
-  transition: background 0.2s;
-  display: none;
+/* A file in the upload list. Its colors depend on its status */
+
+.upload-row {
+  position: relative;
+  gap: 10px !important;
+  transition: background-color 0.3s ease;
 }
 
-.cancel-upload-btn.visible {
-  display: inline-block;
+.upload-row > * {
+  position: relative;
 }
 
-.cancel-upload-btn:hover {
-  background: var(--error-not-found);
+.upload-row-progress {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.25s linear, background-color 0.5s ease;
+  background-color: var(--accent-green-transparent);
 }
 
-.cancel-upload-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.upload-row-name {
+  flex: 1 1 0;
+  min-width: 0;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+.upload-row-status {
+  flex: 0 1 auto;
+  max-width: 50%;
+  font-size: 13px;
+  text-align: right;
+  color: var(--light-text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.upload-row[data-status="queued"] .upload-row-name {
+  color: var(--light-text);
+}
+
+.upload-row[data-status="hashing"] .upload-row-progress {
+  background-color: var(--accent-purple-transparent);
+}
+
+.upload-row[data-status="merging"] .upload-row-progress {
+  background-color: var(--accent-white-transparent);
+  animation: upload-merging 1.2s ease-in-out infinite alternate;
+}
+
+.upload-row[data-status="done"] .upload-row-progress {
+  background-color: var(--transparent-blue);
+}
+
+.upload-row[data-status="exists"],
+.upload-row[data-status="cancelled"] {
+  background-color: var(--yellow-color-transparent-bg) !important;
+}
+
+.upload-row[data-status="error"],
+.upload-row[data-status="blocked"] {
+  background-color: var(--red-color-transparent-bg) !important;
+}
+
+@keyframes upload-merging {
+  to {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .upload-row-progress {
+    transition: none;
+    animation: none !important;
+  }
 }
 
 .folder-clickable {
@@ -572,11 +617,6 @@ div[selected] {
 .vertical-center {
   align-items: center;
   height: 100%;
-}
-
-.file-name.storageerror {
-  display: flex;
-  align-items: center;
 }
 
 .file-date,
@@ -660,7 +700,7 @@ div[selected] {
 }
 
 .cancel-files.file-input {
-  grid-column: 3;
+  grid-column: 4;
   border-color: var(--error-not-found);
 }
 
@@ -818,8 +858,7 @@ span.sort-span.value {
 }
 
 .add-folder-icon::before,
-.add-file-icon::before,
-.add-error-icon::before {
+.add-file-icon::before {
   font-family: "Font Awesome 6 Free";
   font-weight: 900;
   margin-right: 8px;
@@ -831,12 +870,6 @@ span.sort-span.value {
 
 .add-folder-icon::before {
   content: "\f07c";
-}
-
-.add-error-icon::before {
-  content: "\f00d";
-  font-size: 20px;
-  color: var(--error-not-found);
 }
 
 /* FILE MODAL WINDOWS */
@@ -874,7 +907,7 @@ span.sort-span.value {
 .modal-grid-wrapper {
   display: grid;
   align-items: stretch;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto auto auto;
   grid-template-rows: auto auto;
   gap: 10px 0;
   margin-bottom: 20px;
@@ -1107,10 +1140,6 @@ span.sort-span.value {
     width: 100%;
     text-align: left;
     margin-bottom: 6px;
-  }
-
-  .file-name.no-margin {
-    margin-bottom: 0;
   }
 
   .file-size {

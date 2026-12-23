@@ -975,89 +975,6 @@ function reloadFiles(filesJson, filepath, folderNotFound) {
   setMainDragDrop(filepath);
 }
 
-// Removes the replace or cancel button when uploading files (From elements in upload schedule)
-function removeButtonFromReplaceContainer(container) {
-  const containerElements = container.children;
-  for (let i = containerElements.length - 1; i >= 0; i--) {
-    const el = containerElements[i];
-    if (el.id === "replace-file-button" || el.id === "cancel-file-button") {
-      container.removeChild(el);
-    }
-  }
-}
-
-// Updates the ui list from upload schedule
-function documentDisplayFileList() {
-  const filesDIVelement = document.getElementById("new-files-uploading-list");
-  filesDIVelement.innerHTML = "";
-
-  for (const file of filesToProcessList) {
-    removeButtonFromReplaceContainer(file.container);
-
-    if (file.container) {
-          // file.container.style.background = "";
-          file.container.classList.remove("red-transparent-bg", "yellow-transparent-bg", "transparent-blue");
-
-          if (file.waitingfor) {
-            file.container.classList.add("yellow-transparent-bg"); // waiting (yellow)
-          } else if (file.storageerror || file.replaceerror) {
-            file.container.classList.add("red-transparent-bg"); // error (red)
-          } else {
-            file.container.classList.add("transparent-blue"); // completed (blue)
-          }
-        }
-
-    if (file.waitingfor || file.replaceerror) {
-      const cancelButton = document.createElement("button");
-      cancelButton.className = "file-action-button cancel-files-colored";
-      cancelButton.id = "cancel-file-button";
-      cancelButton.ariaLabel = TRANSLATIONS.cancel_label;
-
-      cancelButton.onclick = () => {
-        removeFilesElementById(file.id);
-        checkTotalReplaceButton();
-        documentDisplayFileList();
-      };
-
-      const cancelIcon = document.createElement("i");
-      cancelIcon.className = "fa-solid fa-xmark";
-
-      cancelButton.appendChild(cancelIcon);
-      file.container.appendChild(cancelButton);
-    }
-    if (file.waitingfor) {
-      const reloadButton = document.createElement("button");
-      reloadButton.className = "file-action-button replace-files-colored";
-      reloadButton.id = "replace-file-button";
-      reloadButton.ariaLabel = TRANSLATIONS.overwrite_label;
-
-      reloadButton.onclick = () => {
-        const index = filesToProcessList.findIndex(
-          (item) => item.id === file.id
-        );
-        filesToProcessList[index].waitingfor = false;
-        filesToProcessList[index].alreadydone = false;
-        filesToProcessList[index].cancelled = false;
-        filesToProcessList[index].wasreplaced = false;
-        filesToProcessList[index].replaceerror = false;
-        filesToProcessList[index].storageerror = false;
-
-        removeButtonFromReplaceContainer(filesToProcessList[index].container);
-        checkTotalReplaceButton();
-        processUploadQueue();
-      };
-
-      const reloadIcon = document.createElement("i");
-      reloadIcon.className = "fa fa-rotate-right";
-
-      reloadButton.appendChild(reloadIcon);
-      file.container.appendChild(reloadButton);
-    }
-
-    filesDIVelement.appendChild(file.container);
-  }
-}
-
 // Updates in the ui the two buttons for upload file and create folder
 function uploadButtons(filepath) {
   const buttonsContainer = document.getElementById("upload-buttons-container");
@@ -1091,8 +1008,6 @@ function uploadButtons(filepath) {
       "folder-selection-input-button"
     );
 
-    checkTotalReplaceButton();
-
     const uploadFileSelect = document.createElement("input");
     uploadFileSelect.type = "file";
     uploadFileSelect.id = "file-selection-input";
@@ -1124,15 +1039,16 @@ function uploadButtons(filepath) {
     uploadFileSelectButton.onclick = () => uploadFileSelect.click();
     uploadFolderSelectButton.onclick = () => uploadFolderSelect.click();
 
-    resetDoneFiles();
-    documentDisplayFileList();
+    clearFinishedUploads();
+    displayUploadList();
 
-    uploadFileSelect.addEventListener("change", async (event) =>
-      onFileSelect(filepath, event)
-    );
-    uploadFolderSelect.addEventListener("change", async (event) =>
-      onFileSelect(filepath, event)
-    );
+    for (const input of [uploadFileSelect, uploadFolderSelect]) {
+      input.addEventListener("change", () => {
+        const files = Array.from(input.files);
+        input.value = ""; // Or selecting the same files again would do nothing
+        onFileSelect(filepath, files);
+      });
+    }
 
     // Modal window
 
@@ -1259,35 +1175,6 @@ function handleClickOutside(event) {
   if (!sidebar.contains(event.target) && !menuButton.contains(event.target)) {
     closeSidebar();
   }
-}
-
-// Sets the gradient background for the given container at the given percent.
-  // Used to show upload file progress
-  // color: optional CSS variable name for the progress color (default: --accent-green-transparent)
-  function setLoadingFilePercentage(container, perc, color) {
-    const progressColor = color || "var(--accent-green-transparent)";
-    container.style.background = `linear-gradient(to right, ${progressColor} ${perc}%, transparent ${perc}%)`;
-    container.style.backgroundSize = `${perc}% 100%`;
-    container.style.backgroundPosition = "left";
-  }
-
-// Sets the complete animation background for the given container.
-// Used when file upload is complete.
-function setLoadingFileComplete(container) {
-  container.style.transition =
-    "background-size 0.3s ease, background-position 0.3s ease";
-  container.style.backgroundSize = `100% 0%`;
-  container.style.backgroundPosition = "right";
-
-  container.classList.remove("red-transparent-bg", "yellow-transparent-bg");
-
-  checkTotalReplaceButton();
-
-  setTimeout(() => {
-    if (!container) return;
-    container.style.transition = "background-color 0.5s ease";
-    container.style.background = "var(--transparent-blue)";
-  }, 300);
 }
 
 // Returns true if multiple files are selected

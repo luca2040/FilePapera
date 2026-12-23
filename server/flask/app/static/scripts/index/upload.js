@@ -1,28 +1,121 @@
-// Define some variables for the upload process
+// Upload queue: what gets uploaded, in which order, and how.
+// How it is shown on the page is in ui/uploadList.js
+
+// Every file in the upload list is in exactly one of these states
+const UPLOAD_STATUS = Object.freeze({
+  QUEUED: "queued", // Ready, waiting for its turn
+  EXISTS: "exists", // Already on the server, the user has to confirm the overwrite
+  BLOCKED: "blocked", // Can't be uploaded at all
+  HASHING: "hashing",
+  UPLOADING: "uploading",
+  MERGING: "merging", // Everything was sent, the server is assembling the file
+  DONE: "done",
+  ERROR: "error",
+  CANCELLED: "cancelled",
+});
+
+const PENDING_STATUSES = [
+  UPLOAD_STATUS.QUEUED,
+  UPLOAD_STATUS.HASHING,
+  UPLOAD_STATUS.UPLOADING,
+  UPLOAD_STATUS.MERGING,
+];
+
+const RETRYABLE_STATUSES = [UPLOAD_STATUS.ERROR, UPLOAD_STATUS.CANCELLED];
+
+const CHUNK_SIZE = 5 * 1024 * 1024; // The server response takes precedence
+const CHUNKED_THRESHOLD = 10 * 1024 * 1024; // Larger files are uploaded in chunks
+const MAX_PARALLEL_CHUNKS = 3;
+const MERGE_POLL_DELAY_MS = 500;
+
+const HASH_CHUNK_SIZE = 1024 * 1024;
+const HASH_CHUNKED_THRESHOLD = 50 * 1024 * 1024; // Larger files are not hashed in one go
 
 let filesToProcessList = [];
 let currentFileID = 1;
 
-let uploadingFiles = false;
-
 // True while the upload queue is being drained, to avoid concurrent runs
 let isProcessing = false;
 
-// True if at least one file was uploaded during the current drain
-let uploadedAny = false;
+// Ids of the chunked uploads that are open on the server, to cancel them if the page is closed
+const activeChunkedUploads = new Set();
 
-// Track active chunked uploads for cleanup on unload
-const activeChunkedUploads = new Map(); // fileElementId -> upload_id
+////////////////////////////////////////
+// Upload list
+
+function createUploadItem(file, basePath) {
+  const item = {
+    id: currentFileID++,
+    file: file,
+    path: basePath,
+    // Files that come from a folder keep their position inside of it
+    relativePath: file.webkitRelativePath || file.name,
+    status: UPLOAD_STATUS.QUEUED,
+    error: null,
+    abortController: null,
+  };
+  item.row = createUploadRow(item);
+  return item;
+}
+
+// An element of the list that only shows an error, without any file to upload
+function createBlockedItem(message) {
+  const item = createUploadItem({ name: message, size: 0 }, "/");
+  setUploadStatus(item, UPLOAD_STATUS.BLOCKED);
+  return item;
+}
+
+function setUploadStatus(item, status, error = null) {
+  item.status = status;
+  item.error = error;
+  renderUploadStatus(item);
+  updateUploadButtons();
+}
+
+function hasStatus(item, statuses) {
+  return statuses.includes(item.status);
+}
+
+function hasPendingUploads() {
+  return filesToProcessList.some((item) => hasStatus(item, PENDING_STATUSES));
+}
+
+// Puts files that are waiting for the user (overwrite or retry) in the queue
+function queueUploads(items) {
+  items.forEach((item) => setUploadStatus(item, UPLOAD_STATUS.QUEUED));
+  return processUploadQueue();
+}
+
+// Stops files that are waiting or uploading. They stay in the list and can be retried
+function cancelUploads(items) {
+  items
+    .filter((item) => hasStatus(item, PENDING_STATUSES))
+    .forEach((item) => {
+      const abortController = item.abortController;
+      item.abortController = null;
+      setUploadStatus(item, UPLOAD_STATUS.CANCELLED);
+      abortController?.abort();
+    });
+}
+
+function removeUpload(item) {
+  filesToProcessList = filesToProcessList.filter((other) => other !== item);
+  displayUploadList();
+}
+
+// Removes the files that need nothing else from the user
+function clearFinishedUploads() {
+  filesToProcessList = filesToProcessList.filter(
+    (item) => !hasStatus(item, [UPLOAD_STATUS.DONE, UPLOAD_STATUS.BLOCKED])
+  );
+}
+
+////////////////////////////////////////
+// Queue
 
 // Returns the next file in the list that is ready to be uploaded
 function getNextReadyFile() {
-  return filesToProcessList.find(
-    (item) =>
-      !item.waitingfor &&
-      !item.alreadydone &&
-      !item.replaceerror &&
-      !item.storageerror
-  );
+  return filesToProcessList.find((item) => item.status === UPLOAD_STATUS.QUEUED);
 }
 
 // Uploads all the files that are ready, one at a time, then stops.
@@ -33,720 +126,248 @@ async function processUploadQueue() {
   isProcessing = true;
 
   try {
-    while (true) {
-      const elementToProcess = getNextReadyFile();
+    while (getNextReadyFile()) {
+      let uploadedAny = false;
+      let item;
 
-      if (!elementToProcess) break;
+      while ((item = getNextReadyFile())) {
+        await uploadItem(item);
+        if (item.status === UPLOAD_STATUS.DONE) uploadedAny = true;
+      }
 
-      uploadingFiles = true;
-
-      elementToProcess.container.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-
-      await updateUploadElement(elementToProcess);
-
-      uploadedAny = true;
-    }
-
-    uploadingFiles = false;
-
-    if (uploadedAny) {
-      uploadedAny = false;
-      await reloadFilesRequest();
+      // More files may become ready during this, so check the queue again after it
+      if (uploadedAny) await reloadFilesRequest();
     }
   } finally {
     isProcessing = false;
-
-    // New files may have been added while uploading, so restart if there is more work
-    if (getNextReadyFile()) processUploadQueue();
   }
 }
 
-// Remove a file from upload schedule list given its item.id
-function removeFilesElementById(id) {
-  const index = filesToProcessList.findIndex((item) => item.id === id);
-  if (index > -1) {
-    filesToProcessList.splice(index, 1);
+// Uploads a file and updates its status. Never throws, errors are shown in the list
+async function uploadItem(item) {
+  const abortController = new AbortController();
+  const signal = abortController.signal;
+  item.abortController = abortController;
+
+  // If the upload is cancelled its status was already changed by cancelUploads, and the file
+  // may even be back in the queue: from then on this run must not touch the item anymore
+  const setStatus = (status, error) => {
+    if (!signal.aborted) setUploadStatus(item, status, error);
+  };
+  const onProgress = (fraction) => {
+    if (!signal.aborted) renderUploadProgress(item, fraction);
+  };
+
+  try {
+    setStatus(UPLOAD_STATUS.HASHING);
+    scrollToUpload(item);
+    const hash = await computeFileHash(item.file, onProgress, signal);
+    signal.throwIfAborted();
+
+    setStatus(UPLOAD_STATUS.UPLOADING);
+    if (item.file.size > CHUNKED_THRESHOLD) {
+      const onMerging = () => setStatus(UPLOAD_STATUS.MERGING);
+      await uploadInChunks(item, hash, onProgress, onMerging, signal);
+    } else {
+      await uploadInOneRequest(item, hash, onProgress, signal);
+    }
+
+    setStatus(UPLOAD_STATUS.DONE);
+  } catch (error) {
+    if (signal.aborted) return;
+    console.error(error);
+    setStatus(UPLOAD_STATUS.ERROR, error.message);
+  } finally {
+    if (item.abortController === abortController) item.abortController = null;
   }
 }
 
-// Remove all files that are already uploaded or have some errors from schedule
-function resetDoneFiles() {
-  filesToProcessList = filesToProcessList.filter(
-    (file) => !(file.alreadydone || file.replaceerror || file.storageerror)
+////////////////////////////////////////
+// Hash
+
+// Computes the SHA-256 of a file, reading large ones piece by piece to keep memory usage low.
+// crypto.subtle is faster but it only exists on HTTPS or localhost, and can't be interrupted
+async function computeFileHash(file, onProgress, signal) {
+  if (file.size <= HASH_CHUNKED_THRESHOLD && globalThis.crypto?.subtle) {
+    const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return Array.from(new Uint8Array(hash), (byte) =>
+      byte.toString(16).padStart(2, "0")
+    ).join("");
+  }
+
+  const hasher = sha256.create();
+  let lastYield = performance.now();
+
+  for (let offset = 0; offset < file.size; offset += HASH_CHUNK_SIZE) {
+    signal.throwIfAborted();
+
+    const chunk = file.slice(offset, offset + HASH_CHUNK_SIZE);
+    hasher.update(new Uint8Array(await chunk.arrayBuffer()));
+    onProgress(Math.min((offset + HASH_CHUNK_SIZE) / file.size, 1));
+
+    // Keep the page responsive. Timers are slowed down in background tabs, so skip it there
+    if (!document.hidden && performance.now() - lastYield > 50) {
+      await sleep(0, signal);
+      lastYield = performance.now();
+    }
+  }
+
+  return hasher.hex();
+}
+
+////////////////////////////////////////
+// Transfer
+
+function uploadInOneRequest(item, hash, onProgress, signal) {
+  const formData = new FormData();
+  formData.append("file", item.file, item.relativePath);
+
+  const url = `/upload/file?path=${encodeURIComponent(item.path)}&expected_hash=${hash}`;
+  return sendWithProgress(url, formData, onProgress, signal);
+}
+
+async function uploadInChunks(item, hash, onProgress, onMerging, signal) {
+  // Not interrupted by the signal: the id is needed to cancel the upload on the server
+  const { upload_id, chunk_size, total_chunks } = await postJSON("/upload/initiate", {
+    filename: item.relativePath,
+    total_size: item.file.size,
+    target_path: item.path,
+    expected_hash: hash,
+    chunk_size: CHUNK_SIZE,
+  });
+  activeChunkedUploads.add(upload_id);
+
+  try {
+    signal.throwIfAborted();
+    await sendChunks(item.file, upload_id, chunk_size, total_chunks, onProgress, signal);
+
+    onMerging();
+    await withRetries(() => postJSON("/upload/complete", { upload_id }), signal);
+    await waitForMerge(upload_id, signal);
+  } catch (error) {
+    // Free the space taken on the server by the chunks. No need to wait for it
+    cancelOnServer(upload_id);
+    throw error;
+  } finally {
+    activeChunkedUploads.delete(upload_id);
+  }
+}
+
+// Sends all the chunks, a few at a time. If one fails the others are stopped
+async function sendChunks(file, uploadId, chunkSize, totalChunks, onProgress, signal) {
+  const stopController = new AbortController();
+  const stop = () => stopController.abort();
+  signal.addEventListener("abort", stop);
+
+  const sentBytes = new Array(totalChunks).fill(0);
+  let nextChunk = 0;
+
+  const sendChunk = (index) => {
+    const chunk = file.slice(index * chunkSize, (index + 1) * chunkSize);
+    const onChunkProgress = (fraction) => {
+      sentBytes[index] = chunk.size * fraction;
+      onProgress(sentBytes.reduce((total, bytes) => total + bytes, 0) / file.size);
+    };
+    const url = `/upload/chunk?upload_id=${uploadId}&chunk_index=${index}`;
+    return sendWithProgress(url, chunk, onChunkProgress, stopController.signal);
+  };
+
+  const sendNextChunks = async () => {
+    while (nextChunk < totalChunks) {
+      const index = nextChunk++;
+      await withRetries(() => sendChunk(index), stopController.signal);
+    }
+  };
+
+  try {
+    // Rejects with the first error, which is the real one: the others are caused by the stop
+    await Promise.all(Array.from({ length: MAX_PARALLEL_CHUNKS }, sendNextChunks));
+  } finally {
+    stop();
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+// The server merges the chunks in background, so its result has to be polled
+async function waitForMerge(uploadId, signal) {
+  while (true) {
+    await sleep(MERGE_POLL_DELAY_MS, signal);
+
+    const upload = await withRetries(
+      () => getJSON(`/upload/status?upload_id=${uploadId}`),
+      signal
+    );
+
+    if (upload.status === "completed") return;
+    if (upload.status === "error") throw new Error(upload.error);
+  }
+}
+
+// keepalive lets the request finish even if the page is being closed
+function cancelOnServer(uploadId) {
+  return postJSON("/upload/cancel", { upload_id: uploadId }, { keepalive: true }).catch(
+    (error) => console.warn("Upload not cancelled on the server", error)
   );
 }
 
-// Configuration for chunked uploads
-const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB (default, server response takes precedence)
-const CHUNKED_THRESHOLD = 10 * 1024 * 1024; // 10 MB - files larger use chunked upload
-const MAX_PARALLEL_CHUNKS = 3;
-const HASH_CHUNK_SIZE = 1024 * 1024; // 1 MB for hash calculation
-const HASH_CHUNKED_THRESHOLD = 50 * 1024 * 1024; // 50 MB threshold for streaming hash
+////////////////////////////////////////
+// Adding files
 
-// Computes SHA-256 hash for small files using Web Crypto (fast) with js-sha256 fallback
-async function computeFileHashSmall(file, onProgress) {
-  const buffer = await file.arrayBuffer();
-  
-  // Try Web Crypto API first (requires secure context)
-  if (typeof crypto !== "undefined" && crypto.subtle) {
-    try {
-      const hashBuffer = await crypto.subtle.digest("SHA-256", buffer);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      if (onProgress) onProgress(100);
-      return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
-    } catch (e) {
-      // Only fall back for unsupported/insecure context errors
-      if (e.name !== "NotSupportedError" && e.name !== "SecurityError") {
-        throw e;
-      }
-      // Fall through to js-sha256
-    }
-  }
-  
-  // Fallback: js-sha256 (works everywhere)
-  if (typeof sha256 === "undefined") {
-    throw new Error("Hash library not loaded");
-  }
-  const hasher = sha256.create();
-  hasher.update(new Uint8Array(buffer));
-  if (onProgress) onProgress(100);
-  return hasher.hex();
-}
+// Adds the files selected by the user to the list, and starts uploading them
+async function onFileSelect(basePath, files) {
+  if (files.length === 0) return;
 
-// Computes SHA-256 hash using streaming (constant memory) via js-sha256 (loaded globally)
-async function computeFileHashStreaming(file, onProgress, abortSignal) {
-  const totalSize = file.size;
-  let processed = 0;
-  const hasher = sha256.create();
-  let lastYeld = performance.now();
-
-  for (let offset = 0; offset < totalSize; offset += HASH_CHUNK_SIZE) {
-    if (abortSignal?.aborted) {
-      throw new Error("Hash computation cancelled");
-    }
-
-    const chunk = file.slice(offset, offset + HASH_CHUNK_SIZE);
-    const buffer = await chunk.arrayBuffer();
-    hasher.update(new Uint8Array(buffer));
-    processed += chunk.size;
-
-    if (onProgress) {
-      onProgress((processed / totalSize) * 100);
-    }
-
-    // Yield to event loop to keep UI responsive - only if it is visible
-    if (!document.hidden && ((performance.now() - lastYeld) > 50)) {
-        await new Promise(resolve => setTimeout(resolve, 0));
-        lastYeld = performance.now();
-    }
-  }
-
-  return hasher.hex();
-}
-
-// Unified hash computation - uses streaming for large files
-async function computeFileHashAuto(file, onProgress, abortSignal) {
-  if (file.size > HASH_CHUNKED_THRESHOLD) {
-    return computeFileHashStreaming(file, onProgress, abortSignal);
-  }
-  return computeFileHashSmall(file, onProgress);
-}
-
-async function uploadChunked(file, path, container, fileElement) {
-  const totalSize = file.size;
-
-  // Compute hash before upload - show progress in purple
-  setLoadingFilePercentage(container, 0, "var(--accent-purple-transparent)");
-
-  // Only show cancel button for large files (>50MB) where streaming hash can be cancelled
-  const canCancelHash = totalSize > HASH_CHUNKED_THRESHOLD;
-
-  // AbortController for hash computation cancellation
-  const hashAbortController = new AbortController();
-  fileElement.hashAbortController = hashAbortController;
-
-  // Show cancel button for hashing phase (only for cancellable hashes)
-  const cancelBtn = container.querySelector(".cancel-upload-btn");
-  if (cancelBtn && canCancelHash) {
-    cancelBtn.onclick = () => {
-      hashAbortController.abort();
-    };
-    cancelBtn.classList.add("visible");
-  }
-
-  // update global cancel button
-  checkTotalReplaceButton();
-
-  let expectedHash;
-  try {
-    expectedHash = await computeFileHashAuto(file, (progress) => {
-      setLoadingFilePercentage(container, progress, "var(--accent-purple-transparent)");
-    }, hashAbortController.signal);
-  } catch (error) {
-    // Check if it's a cancellation
-    if (error.message === "Hash computation cancelled" || hashAbortController.signal.aborted) {
-      setLoadingFilePercentage(container, 0);
-      container.classList.add("red-transparent-bg");
-      if (cancelBtn) cancelBtn.classList.remove("visible");
-      fileElement.alreadydone = false;
-      fileElement.cancelled = false;
-      fileElement.waitingfor = true;
-
-      // refresh the whole file list UI - may be excessive but works fine
-      documentDisplayFileList();
-      throw new Error(`Hash computation cancelled`);
-    }
-    throw new Error(`Hash computation failed: ${error.message}`);
-  }
-
-  // Hash done, switch to green for upload
-  setLoadingFilePercentage(container, 0);
-
-  const initiateResponse = await fetch("/upload/initiate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({
-      filename: file.name,
-      total_size: totalSize,
-      target_path: path,
-      expected_hash: expectedHash,
-      chunk_size: 5 * 1024 * 1024, // 5 MB
-    }),
-  });
-
-  if (!initiateResponse.ok) {
-    const err = await initiateResponse.json();
-    throw new Error(err.error || "Failed to initiate upload");
-  }
-
-  const { upload_id, chunk_size, total_chunks } = await initiateResponse.json();
-  fileElement.upload_id = upload_id;
-  activeChunkedUploads.set(fileElement.id, upload_id);
-
-  // Update cancel button handler for upload phase
-  if (cancelBtn) {
-    cancelBtn.onclick = () => cancelChunkedUpload(upload_id, fileElement);
-  }
-
-  const uploadedChunks = new Set();
-  let completedChunks = 0;
-  // Use fileElement to share abort state with cancel function
-  fileElement.aborted = false;
-  // AbortController for true fetch cancellation
-  const abortController = new AbortController();
-  fileElement.abortController = abortController;
-
-  // Semaphore-based concurrency control
-  let runningCount = 0;
-  const queue = Array.from({ length: total_chunks }, (_, i) => i);
-
-  const MAX_CHUNK_RETRIES = 8;
-  const BASE_RETRY_DELAY_MS = 500;
-  const MAX_RETRY_DELAY_MS = 10000;
-
-  function sleep(ms, signal) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, ms);
-      if (signal) {
-        signal.addEventListener("abort", () => {
-          clearTimeout(timer);
-          reject(new Error("Upload cancelled"));
-        }, { once: true });
-      }
-    });
-  }
-
-  async function uploadSingleChunk(chunkIndex) {
-    if (fileElement.aborted || abortController.signal.aborted) throw new Error("Upload cancelled");
-
-    const start = chunkIndex * chunk_size;
-    const end = Math.min(start + chunk_size, totalSize);
-    const chunkBlob = file.slice(start, end);
-
-    let lastError;
-
-    for (let attempt = 0; attempt <= MAX_CHUNK_RETRIES; attempt++) {
-      if (fileElement.aborted || abortController.signal.aborted) throw new Error("Upload cancelled");
-
-      try {
-        const response = await fetch(`/upload/chunk?upload_id=${upload_id}&chunk_index=${chunkIndex}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/octet-stream" },
-          credentials: "include",
-          body: chunkBlob,
-          signal: abortController.signal,
-        });
-
-        if (!response.ok) {
-          // Distinguish retryable (server/network) errors from permanent (client) ones
-          const err = await response.json().catch(() => ({}));
-          const message = err.error || `HTTP ${response.status}`;
-
-          if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-            // 4xx (except 429 rate-limit) is not going to fix itself with a retry
-            throw new Error(`Chunk ${chunkIndex}: ${message}`);
-          }
-          throw new RetryableError(`Chunk ${chunkIndex}: ${message}`);
-        }
-
-        // Success
-        uploadedChunks.add(chunkIndex);
-        completedChunks++;
-        const progress = (completedChunks / total_chunks) * 100;
-        setLoadingFilePercentage(container, progress);
-        return;
-
-      } catch (error) {
-        if (fileElement.aborted || abortController.signal.aborted) throw new Error("Upload cancelled");
-
-        // Network errors (fetch throws TypeError) are also retryable
-        const isRetryable = error instanceof RetryableError || error instanceof TypeError;
-        lastError = error;
-
-        if (!isRetryable || attempt === MAX_CHUNK_RETRIES) {
-          throw error;
-        }
-
-        const delay = Math.min(BASE_RETRY_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS);
-        const jitter = delay * (0.5 + Math.random() * 0.5); // avoid thundering herd
-        console.warn(`Chunk ${chunkIndex} failed (attempt ${attempt + 1}/${MAX_CHUNK_RETRIES + 1}), retrying in ${Math.round(jitter)}ms`, error);
-
-        await sleep(jitter, abortController.signal);
-      }
-    }
-
-    throw lastError;
-  }
-
-  class RetryableError extends Error {}
-
-  function startNext() {
-    while (queue.length > 0 && runningCount < MAX_PARALLEL_CHUNKS && !fileElement.aborted && !abortController.signal.aborted) {
-      const chunkIndex = queue.shift();
-      if (uploadedChunks.has(chunkIndex)) continue;
-
-      runningCount++;
-      uploadSingleChunk(chunkIndex)
-        .catch((err) => {
-          if (!firstError) {
-            firstError = err;
-            abortController.abort(); // stop other chunks too
-          }
-        })
-        .finally(() => {
-          runningCount--;
-          startNext();
-        });
-    }
-  }
-
-  try {
-    startNext();
-    while (runningCount > 0 && !fileElement.aborted && !abortController.signal.aborted) {
-      // Wait for at least one chunk to complete
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    if (fileElement.aborted || abortController.signal.aborted) throw new Error("Upload cancelled");
-
-    // since last update this does not complete, just starts the update
-    const completeResponse = await fetch("/upload/complete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ upload_id }),
-    });
-
-    if (!completeResponse.ok) {
-      const err = await completeResponse.json();
-      throw new Error(err.error || "Failed to complete upload");
-    }
-
-    const startResult = await completeResponse.json();
-
-    if (startResult.status === "completed" || startResult.message === "Upload completed") {
-      return startResult;
-    }
-
-    // Switch progress bar into an indeterminate "merging" state, since we no
-    // longer have chunk-by-chunk progress to report during this phase.
-    setLoadingFilePercentage(container, 100, "var(--accent-white-transparent)");
-
-    while (true) {
-      if (fileElement.aborted || abortController.signal.aborted) {
-        throw new Error("Upload cancelled");
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-
-      const statusResponse = await fetch(`/upload/status?upload_id=${upload_id}`, {
-        credentials: "include",
-      });
-
-      if (!statusResponse.ok) {
-        const err = await statusResponse.json();
-        throw new Error(err.error || "Failed to check merge status");
-      }
-
-      const status = await statusResponse.json();
-
-      if (status.status === "completed") {
-        return status;
-      }
-      if (status.status === "error") {
-        throw new Error(status.error || "Merge failed");
-      }
-      // status.status === "merging" -> keep polling
-    }
-  } finally {
-    activeChunkedUploads.delete(fileElement.id);
-    if (cancelBtn) cancelBtn.classList.remove("visible");
-  }
-}
-
-async function cancelChunkedUpload(uploadId, fileElement) {
-  if (!uploadId) return;
-  // Signal the upload loop to abort gracefully
-  fileElement.aborted = true;
-  if (fileElement.abortController) {
-    fileElement.abortController.abort();
-  }
-  // Also abort hash computation if in progress
-  if (fileElement.hashAbortController) {
-    fileElement.hashAbortController.abort();
-  }
-  try {
-    await fetch("/upload/cancel", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ upload_id: uploadId }),
-    });
-  } finally {
-    activeChunkedUploads.delete(fileElement.id);
-    fileElement.upload_id = null;
-    fileElement.alreadydone = true;
-    fileElement.cancelled = true;
-    // Update UI immediately
-    const container = fileElement.container;
-    if (container) {
-      setLoadingFilePercentage(container, 0);
-      const cancelBtn = container.querySelector(".cancel-upload-btn");
-      if (cancelBtn) cancelBtn.classList.remove("visible");
-      // Show cancelled state
-      container.classList.add("red-transparent-bg");
-    }
-  }
-}
-
-// Cleanup on page unload
-window.addEventListener("beforeunload", async () => {
-  for (const [fileId, uploadId] of activeChunkedUploads) {
-    try {
-      await fetch("/upload/cancel", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ upload_id: uploadId }),
-        keepalive: true,
-      });
-    } catch (_) { }
-  }
-});
-
-// Uploads the given file and registers its element for ui progress bar update
-async function updateUploadElement(elementToProcess) {
-  const container = elementToProcess.container;
-  const fileToSend = elementToProcess.file;
-
-  if (!fileToSend) {
-    elementToProcess.alreadydone = true;
-    return;
-  }
-
-  checkTotalReplaceButton();
-
-  const path = elementToProcess.path;
-
-  if (fileToSend.size > CHUNKED_THRESHOLD) {
-    try {
-      await uploadChunked(fileToSend, path, container, elementToProcess);
-      elementToProcess.alreadydone = true;
-      setLoadingFileComplete(container);
-      return;
-    } catch (error) {
-      // Cancelled - don't show error, just mark as done and continue queue
-      console.log(error);
-      checkTotalReplaceButton();
-      if (error.message === "Upload cancelled" || elementToProcess.cancelled) {
-        elementToProcess.alreadydone = true;
-        return;
-      }
-      // Other error - show in UI, mark as done, continue queue
-      elementToProcess.alreadydone = true;
-      elementToProcess.storageerror = true;
-      setLoadingFilePercentage(container, 0);
-      container.classList.add("red-transparent-bg");
-      // const errorDiv = document.createElement("div");
-      // errorDiv.className = "file-name no-text-select add-error-icon no-margin";
-      // errorDiv.textContent = `${TRANSLATIONS.error_uploading_file}: ${error.message}`;
-      // container.innerHTML = "";
-      // container.appendChild(errorDiv);
-      return;
-    }
-  }
-
-  // Small file: use original single-request upload
-  // Compute hash first - show progress in purple
-  setLoadingFilePercentage(container, 0, "var(--accent-purple-transparent)");
-
-  const hashAbortController = new AbortController();
-  elementToProcess.hashAbortController = hashAbortController;
-
-  // avoid making the cancel button visible for small files, its not needed
-  // const cancelBtn = container.querySelector(".cancel-upload-btn");
-  // if (cancelBtn) {
-  //   cancelBtn.onclick = () => {
-  //     hashAbortController.abort();
-  //     if (xhr) xhr.abort();
-  //   };
-  //   cancelBtn.classList.add("visible");
-  // }
-
-  let expectedHash;
-  let xhr = null;
-  try {
-    expectedHash = await computeFileHashAuto(fileToSend, (progress) => {
-      setLoadingFilePercentage(container, progress, "var(--accent-purple-transparent)");
-    }, hashAbortController.signal);
-  } catch (error) {
-    console.log(error);
-    checkTotalReplaceButton();
-    elementToProcess.alreadydone = true;
-    elementToProcess.storageerror = true;
-    setLoadingFilePercentage(container, 0);
-    container.classList.add("red-transparent-bg");
-    // const errorDiv = document.createElement("div");
-    // errorDiv.className = "file-name no-text-select add-error-icon no-margin";
-    // errorDiv.textContent = `${TRANSLATIONS.error_uploading_file}: Hash computation failed: ${error.message}`;
-    // container.innerHTML = "";
-    // container.appendChild(errorDiv);
-    return;
-  }
-
-  // Hash done, switch to green for upload
-  setLoadingFilePercentage(container, 0);
-
-  const formData = new FormData();
-  formData.append("file", fileToSend);
-
-  const uploadPromise = new Promise((resolve, reject) => {
-    xhr = new XMLHttpRequest();
-
-    xhr.open("POST", `/upload/file?path=${encodeURIComponent(path)}&expected_hash=${expectedHash}`, true);
-
-    xhr.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) {
-        const percentComplete = (event.loaded / event.total) * 100;
-        setLoadingFilePercentage(container, percentComplete);
-      }
-    });
-
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        const result = JSON.parse(xhr.responseText);
-        setLoadingFileComplete(container);
-
-        elementToProcess.alreadydone = true;
-
-        resolve(result);
-      } else {
-        reject(new Error(`${TRANSLATIONS.upload_failed} ${xhr.statusText}`));
-      }
-    };
-
-    xhr.onerror = () => {
-      reject(new Error(TRANSLATIONS.network_error));
-    };
-
-    xhr.send(formData);
-  });
-
-  try {
-    await uploadPromise;
-  } catch (error) {
-    // Don't reload - mark as done and continue queue
-    console.log(error);
-    checkTotalReplaceButton();
-    elementToProcess.alreadydone = true;
-    elementToProcess.storageerror = true;
-    setLoadingFilePercentage(container, 0);
-    container.classList.add("red-transparent-bg");
-    // const errorDiv = document.createElement("div");
-    // errorDiv.className = "file-name no-text-select add-error-icon no-margin";
-    // errorDiv.textContent = `${TRANSLATIONS.error_uploading_file}: ${error.message}`;
-    // container.innerHTML = "";
-    // container.appendChild(errorDiv);
-  } finally {
-    // Hide cancel button
-    const cancelBtn = container.querySelector(".cancel-upload-btn");
-    if (cancelBtn) cancelBtn.classList.remove("visible");
-    checkTotalReplaceButton();
-  }
-}
-
-// Used when files are selected from user input
-async function onFileSelect(filepath, event, files_) {
-  let files = [];
-
-  if (event) files = event.target.files;
-  else files = files_;
-
-  let queryData = [];
-  let tempFilesToProcessList = [];
-
-  let size = 0;
-
-  const fileArray = Array.from(files);
   const BATCH_SIZE = 50;
-  const fileContainer = document.getElementById("file-list-modal") || document.body;
-
-  // Show preparing indicator
-  const preparingDiv = document.createElement("div");
-  preparingDiv.className = "file-container modal-upload";
-  preparingDiv.innerHTML = '<div class="file-name no-text-select">Preparing files...</div>';
-  fileContainer.appendChild(preparingDiv);
-
-  // Process files in batches to avoid blocking the main thread
-  for (let batchStart = 0; batchStart < fileArray.length; batchStart += BATCH_SIZE) {
-    const batch = fileArray.slice(batchStart, batchStart + BATCH_SIZE);
-
-    for (const singleFile of batch) {
-      const fileContainerDiv = document.createElement("div");
-      fileContainerDiv.className = "file-container modal-upload";
-
-      const fileTitleDiv = document.createElement("div");
-      fileTitleDiv.className = "file-name no-text-select add-file-icon no-margin";
-      fileTitleDiv.innerHTML = singleFile.name;
-
-      fileContainerDiv.appendChild(fileTitleDiv);
-
-      const cancelBtn = document.createElement("button");
-      cancelBtn.className = "cancel-upload-btn";
-      cancelBtn.textContent = "Cancel";
-      fileContainerDiv.appendChild(cancelBtn);
-
-      const newFileElement = {
-        id: currentFileID++,
-        path: filepath,
-        file: singleFile,
-        waitingfor: false,
-        wasreplaced: false,
-        replaceerror: false,
-        alreadydone: false,
-        storageerror: false,
-        container: fileContainerDiv,
-      };
-
-      let completePath;
-
-      if (singleFile.webkitRelativePath && singleFile.webkitRelativePath !== "")
-        completePath =
-          filepath.replace(/^\/+/, "") + "/" + singleFile.webkitRelativePath;
-      else completePath = filepath.replace(/^\/+/, "") + "/" + singleFile.name;
-
-      queryData.push({
-        id: newFileElement.id,
-        filepath: completePath,
-      });
-      size += singleFile.size;
-
-      tempFilesToProcessList.push(newFileElement);
-    }
-
-    // Yield to the event loop between batches
-    if (batchStart + BATCH_SIZE < fileArray.length) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  }
-
-  // Remove preparing indicator
-  preparingDiv.remove();
-
-  const response = await getAvailableFiles({ data: queryData, size: size });
-
-  if (!response) return;
+  const preparingRow = showPreparingRow();
+  let items = [];
 
   try {
-    if (response.ok) {
-      const responseJSON = await response.json();
+    for (const file of files) {
+      items.push(createUploadItem(file, basePath));
 
-      if (responseJSON["storageError"]) {
-        const storageErrorDiv = document.createElement("div");
-        storageErrorDiv.className =
-          "file-container modal-upload transparent-red";
-
-        const fileTitleDiv = document.createElement("div");
-        fileTitleDiv.className =
-          "file-name no-text-select storageerror add-error-icon no-margin";
-        fileTitleDiv.innerHTML = TRANSLATIONS.no_storage_left;
-
-        storageErrorDiv.appendChild(fileTitleDiv);
-
-        tempFilesToProcessList = [
-          {
-            id: currentFileID++,
-            file: null,
-            waitingfor: false,
-            wasreplaced: false,
-            replaceerror: true,
-            alreadydone: false,
-            storageerror: true,
-            container: storageErrorDiv,
-          },
-        ];
-      } else {
-        const replacedFileList = responseJSON["responseJSON"];
-
-        for (const replacedFile of replacedFileList) {
-          const id = replacedFile.id;
-          const isFile = replacedFile.isfile;
-          const isFolder = replacedFile.isfolder;
-
-          const listElement = tempFilesToProcessList.find(
-            (item) => item.id === id
-          );
-
-          if (isFile) {
-            listElement.waitingfor = true;
-            listElement.wasreplaced = true;
-            listElement.container.classList.add("yellow-transparent-bg");
-          } else if (isFolder) {
-            listElement.replaceerror = true;
-            listElement.container.classList.add("red-transparent-bg");
-          }
-        }
-      }
-    } else {
-      alert(TRANSLATIONS.error_preparing_file_upload);
-      window.location.reload();
+      // Avoid freezing the page with a lot of files
+      if (items.length % BATCH_SIZE === 0) await sleep(0);
     }
+
+    items = await checkAvailability(items);
   } catch (error) {
-    alert(
-      `${TRANSLATIONS.error_preparing_file_upload}: ${error.message}`
-    );
-    window.location.reload();
+    console.error(error);
+    // Without the check existing files could be overwritten, so don't upload anything
+    items = [createBlockedItem(TRANSLATIONS.error_preparing_file_upload)];
+  } finally {
+    preparingRow.remove();
   }
 
-  filesToProcessList = filesToProcessList.concat(tempFilesToProcessList);
+  filesToProcessList = filesToProcessList.concat(items);
+  displayUploadList();
 
-  documentDisplayFileList();
-  checkTotalReplaceButton();
+  await processUploadQueue();
+}
 
-  processUploadQueue();
+// Asks the server which files are already there and if there is enough space.
+// Returns the items to show in the list
+async function checkAvailability(items) {
+  const response = await getAvailableFiles({
+    data: items.map((item) => ({
+      id: item.id,
+      filepath: `${item.path}/${item.relativePath}`,
+    })),
+    size: items.reduce((total, item) => total + item.file.size, 0),
+  });
+
+  if (response.storageError) return [createBlockedItem(TRANSLATIONS.no_storage_left)];
+
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  for (const { id, isfolder } of response.responseJSON) {
+    const item = itemsById.get(id);
+    if (isfolder) {
+      setUploadStatus(item, UPLOAD_STATUS.BLOCKED, TRANSLATIONS.upload_folder_conflict);
+    } else {
+      setUploadStatus(item, UPLOAD_STATUS.EXISTS);
+    }
+  }
+
+  return items;
 }
 
 // To parse user input
@@ -798,16 +419,21 @@ async function uploadFilesFromDragEvent(event, filepath) {
 
   const fileButton = document.getElementById("upload-file-button");
   fileButton.click();
-  await onFileSelect(filepath, null, files);
+  await onFileSelect(filepath, files);
 }
 
-// Sets before unload to warn user if still uploading files
-window.addEventListener("beforeunload", function (e) {
-  var message = TRANSLATIONS.page_reload_confirm;
+////////////////////////////////////////
+// Leaving the page
 
-  if (uploadingFiles) {
-    e.preventDefault();
-    e.returnValue = message;
-    return message;
-  } else return null;
+// Warn the user if there are files still uploading
+window.addEventListener("beforeunload", (event) => {
+  if (!hasPendingUploads()) return;
+
+  event.preventDefault();
+  event.returnValue = TRANSLATIONS.page_reload_confirm;
+});
+
+// Only when the page is really closed: on beforeunload the user can still choose to stay
+window.addEventListener("pagehide", () => {
+  activeChunkedUploads.forEach(cancelOnServer);
 });
