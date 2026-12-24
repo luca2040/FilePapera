@@ -80,6 +80,13 @@ http{
             uwsgi_pass upload_server:8080;
         }
 
+        location = /download {
+            # Wait for the downloads that are paused. The default is 1 minute
+            send_timeout 1h;
+            include uwsgi_params;
+            uwsgi_pass upload_server:8080;
+        }
+
         location = /login {
             limit_req zone=login burst=5 nodelay;
             include uwsgi_params;
