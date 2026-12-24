@@ -41,8 +41,20 @@ function isModalOpen() {
   );
 }
 
-// Shows a list of names. Without onConfirm it's only a message
-function openNamesModal(title, names, onConfirm = null) {
+// Shows a list of names. Without onConfirm it's only a message.
+// opensWindow: if onConfirm then opens another window
+function openNamesModal(
+  title,
+  names,
+  onConfirm = null,
+  { help = "", isDangerous = true, opensWindow = false } = {}
+) {
+  const saveButton = document.getElementById("delete-file-save");
+  const helpText = document.getElementById("delete-file-help");
+  helpText.textContent = help;
+  helpText.hidden = !help;
+  saveButton.classList.toggle("dangerous", isDangerous);
+
   document.getElementById("delete-file-title").textContent = title;
   document
     .getElementById("delete-file-name")
@@ -54,13 +66,19 @@ function openNamesModal(title, names, onConfirm = null) {
   document.getElementById("delete-file-cancel").style.display = onConfirm
     ? "inline-block"
     : "none";
-  document.getElementById("delete-file-save").onclick = async () => {
-    closeModal();
+  saveButton.onclick = async () => {
+    // closeModal() goes back in the history a moment later, and that would also close the
+    // new window. Without it, the new window uses the same entry of the history
+    if (opensWindow) hideModals();
+    else closeModal();
+
     await onConfirm?.();
+    // The other window was not opened, because of an error
+    if (opensWindow && !isModalOpen() && history.state?.modal) history.back();
   };
 
   openModal("delete-file-modal");
-  document.getElementById("delete-file-save").focus();
+  saveButton.focus();
 }
 
 // Asks for confirmation, then deletes the files and folders

@@ -2,6 +2,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { getGlobal } from "./helpers/load.js";
 import {
   button,
+  drop,
+  fileEntry,
+  folderEntry,
   isVisible,
   list,
   loadUploadScripts,
@@ -202,25 +205,6 @@ describe("folders", () => {
 });
 
 describe("drag and drop", () => {
-  // Like the browser, a folder gives its content a few elements at a time
-  const fileEntry = (path) => ({
-    isFile: true,
-    fullPath: path,
-    file: (resolve) => resolve(makeFile(path)),
-  });
-  const folderEntry = (path, children) => ({
-    isDirectory: true,
-    fullPath: path,
-    createReader: () => {
-      const left = [...children];
-      return { readEntries: (resolve) => resolve(left.splice(0, 100)) };
-    },
-  });
-  const drop = (entries, path = "/") => {
-    const items = entries.map((entry) => ({ webkitGetAsEntry: () => entry }));
-    return getGlobal("uploadFilesFromDragEvent")({ dataTransfer: { items } }, path);
-  };
-
   beforeEach(() => {
     globalThis.openUploadWindow = vi.fn();
   });

@@ -96,10 +96,65 @@ function showPreparingRow() {
   return row;
 }
 
+// The questions still without an answer. They stay in the list also if the window is closed
+let uploadQuestions = [];
+
+// Asks what to do with folders that are already on the server. Returns an UPLOAD_CHOICE.
+// missing: what a sync would delete, see compareFolders()
+function askHowToUpload(folders, missing) {
+  return new Promise((resolve) => {
+    const createButton = (label, choice, className = "") => {
+      const button = createElement("button", `modal-save-button ${className}`, label);
+      button.onclick = () => {
+        uploadQuestions = uploadQuestions.filter((other) => other !== question);
+        question.remove();
+        resolve(choice);
+      };
+      return button;
+    };
+    const uploadButton = createButton(TRANSLATIONS.only_upload_label, UPLOAD_CHOICE.UPLOAD);
+
+    const question = createElement(
+      "div",
+      "sync-question",
+      createElement("div", "sync-question-title", TRANSLATIONS.folder_already_there),
+      ...folders.map((name) => createElement("div", "add-folder-icon", name)),
+      createElement("p", "", TRANSLATIONS.only_upload_help),
+      createElement(
+        "p",
+        "",
+        `${TRANSLATIONS.sync_help} ${TRANSLATIONS.sync_deletes}`
+      ),
+      createElement(
+        "div",
+        "sync-missing scrollable",
+        ...missing.map(({ path, file, hidden }) => {
+          const icon = file ? "add-file-icon" : "add-folder-icon";
+          return createElement("div", hidden ? `${icon} hidden-file` : icon, path);
+        })
+      ),
+      createElement(
+        "div",
+        "sync-buttons",
+        uploadButton,
+        createButton(TRANSLATIONS.sync_label, UPLOAD_CHOICE.SYNC, "dangerous"),
+        createButton(TRANSLATIONS.cancel_label, UPLOAD_CHOICE.CANCEL)
+      )
+    );
+
+    uploadQuestions.push(question);
+    displayUploadList();
+    if (isWindowOpen("upload-file-modal")) uploadButton.focus();
+  });
+}
+
 // Updates the whole list, when files are added or removed
 function displayUploadList() {
   const list = document.getElementById("new-files-uploading-list");
-  list.replaceChildren(...filesToProcessList.map((item) => item.row.container));
+  list.replaceChildren(
+    ...uploadQuestions,
+    ...filesToProcessList.map((item) => item.row.container)
+  );
   updateUploadButtons();
 }
 

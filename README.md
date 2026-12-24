@@ -11,6 +11,7 @@ This is a file upload server where you can upload files.
 [Example](https://github.com/user-attachments/assets/032156b3-efc5-430f-9422-d975f5efb780)
 
 It also supports uploading multiple files at once, uploading folders and uploading files and folders by drag-and-drop.<br/>
+When a dropped folder is already on the server, and there it has other files too, it can be synced: the files are replaced, and when everything is uploaded the ones that are not in the new folder are deleted.<br/>
 
 Files can be selected and moved with the mouse, by touch (long press to select) or with the keyboard: press `?` to see all the shortcuts.
 

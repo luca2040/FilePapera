@@ -12,6 +12,7 @@ from .storage import (
     check_free_space,
     check_hash_format,
     find_mac_metadata,
+    find_missing_elements,
     get_disk_path,
     get_storage_size,
     is_mac_metadata,
@@ -321,6 +322,8 @@ def available_files():
         disk_path = get_disk_path(file["filepath"])
         if os.path.exists(disk_path):
             is_file = os.path.isfile(disk_path)
+            if is_file:
+                used_size -= os.path.getsize(disk_path)  # It would be replaced
             existing_files.append(
                 {"id": file["id"], "isfolder": not is_file, "isfile": is_file}
             )
@@ -329,6 +332,41 @@ def available_files():
         "storageError": get_json_field("size", int) > max_size - used_size,
         "responseJSON": existing_files,
     }
+
+
+@bp.route("/upload/compare-folders", methods=["POST"])
+def compare_folders():
+    """Before uploading folders to "path": which ones are already there, and what they have
+    that the new ones don't. "folders" and "files" are everything that is going to be
+    uploaded, with paths relative to it."""
+    path = "/" + "/".join(split_path(get_json_field("path", str)))
+    folders = get_json_field("folders", list)
+    files = {get_disk_path(f"{path}/{file}") for file in get_json_field("files", list)}
+
+    # Also the folders of each file: they must never be considered missing
+    disk_folders = {get_disk_path(f"{path}/{folder}") for folder in folders}
+    for folder in [os.path.dirname(file) for file in files]:
+        while folder not in disk_folders and folder != current_app.config["UPLOAD_FOLDER"]:
+            disk_folders.add(folder)
+            folder = os.path.dirname(folder)
+
+    existing = [
+        folder
+        for folder in folders
+        if len(split_path(folder)) == 1 and os.path.isdir(get_disk_path(f"{path}/{folder}"))
+    ]
+    missing = [
+        {
+            "path": missing_path,
+            "file": is_file,
+            "hidden": is_file and is_mac_metadata(split_path(missing_path)[-1]),
+        }
+        for folder in existing
+        for missing_path, is_file in find_missing_elements(
+            f"{path.rstrip('/')}/{folder}", files, disk_folders
+        )
+    ]
+    return {"existing": existing, "missing": sorted(missing, key=lambda item: item["path"])}
 
 
 @bp.route("/upload/file", methods=["POST"])
