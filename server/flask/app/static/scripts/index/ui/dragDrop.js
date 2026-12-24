@@ -25,15 +25,15 @@ function makeDropTarget(element, path, { highlighted = element, accepts } = {}) 
     event.stopPropagation();
 
     if (isFileDrag(event)) await uploadFilesFromDragEvent(event, path);
-    else await moveSelectedTo(path);
+    else await moveElements(getSelectedElements(), path);
   };
 }
 
-async function moveSelectedTo(folder) {
+async function moveElements(elements, folder) {
   const alreadyPresent = [];
 
   try {
-    for (const { path, name } of getSelectedElements()) {
+    for (const { path, name } of elements) {
       try {
         await changePath(path, `${folder}/${name}`);
       } catch (error) {

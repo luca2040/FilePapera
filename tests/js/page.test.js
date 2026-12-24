@@ -77,7 +77,7 @@ describe("file names", () => {
     expect(names()).toEqual(["<b>dir", evil]);
     expect(document.querySelector("#main-node-group .node b")).toBeNull();
 
-    clickAction(evil, 2);
+    clickAction(evil, 3);
     expect(byId("delete-file-name").textContent).toBe(evil);
     getGlobal("closeModal")();
     await settle();
@@ -120,7 +120,7 @@ describe("order", () => {
     expect(names()).toEqual(["A", "b", "a.txt", "c.txt", "B.txt"]);
 
     expect(location.search).toBe("?sortBy=1&viewOrder=true");
-    expect(selected()).toEqual([]); // The click was outside of the files
+    expect(selected()).toEqual(["c.txt"]);
     expect([server.requests.length, history.length]).toEqual([requests, entries]);
   });
 });
@@ -134,7 +134,7 @@ describe("navigation", () => {
 
   it("opens a folder, and goes back", async () => {
     await openPage(folders);
-    row("a").querySelector(".file-info").ondblclick();
+    row("a").querySelector(".file-info").dispatchEvent(new MouseEvent("dblclick"));
     await vi.waitFor(() => expect(names()).toEqual(["b"]));
     expect(location.search).toBe("?path=%2Fa");
     expect(treeNodes()).toBe(2); // The content of the open folder is not in the tree
@@ -351,13 +351,6 @@ describe("selection", () => {
     byId("main-total-div").click();
     expect(selected()).toEqual([]);
   });
-
-  it("doesn't exist on touch screens, where a tap opens the file", async () => {
-    vi.spyOn(globalThis, "isTouchDevice").mockReturnValue(true);
-    await openPage({ "/": [folder("/dir")], "/dir": content });
-    click("dir");
-    await vi.waitFor(() => expect(names()).toEqual(["a", "b", "c", "d"]));
-  });
 });
 
 describe("windows", () => {
@@ -485,7 +478,7 @@ describe("deleting", () => {
 
   it("can be cancelled", async () => {
     const server = await openPage({ "/": [folder("/dir")] });
-    clickAction("dir", 2);
+    clickAction("dir", 3);
     expect(byId("delete-file-title").textContent).toBe(TRANSLATIONS.delete_folder);
     byId("delete-file-cancel").click();
     expect(isOpen("delete-file")).toBe(false);

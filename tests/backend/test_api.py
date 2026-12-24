@@ -89,6 +89,67 @@ def test_create_folder_duplicate(auth_client):
 
 
 # ---------------------------------------------------------------------------
+# /new/file and /edit
+# ---------------------------------------------------------------------------
+
+
+def _content(client, path):
+    return client.get("/download", query_string={"filepath": path}).data
+
+
+def test_create_and_edit_file(auth_client):
+    name = "a \"b\" + 100%22 è.txt"
+    query = {"path": "/", "name": name}
+    assert auth_client.post("/new/file", query_string=query).status_code == 200
+    assert _content(auth_client, f"/{name}") == b""
+
+    for content in ["è\r\n".encode(), b"", b"x" * 100]:
+        response = auth_client.post("/edit", query_string={"path": f"/{name}"}, data=content)
+        assert response.get_json() == {"size": len(content)}
+        assert _content(auth_client, f"/{name}") == content
+
+    assert _file_names(auth_client.get("/list?path=/").get_json()) == [name]
+
+
+@pytest.mark.parametrize(
+    "query, status, error_type",
+    [
+        ("path=/", 400, 1),
+        ("path=/&name=..", 400, 1),
+        ("path=/&name=old.txt", 409, 2),
+        ("path=/&name=dir", 409, 2),
+        ("path=/missing&name=a.txt", 404, None),
+        ("path=/old.txt&name=a.txt", 404, None),
+    ],
+)
+def test_create_file_errors(auth_client, query, status, error_type):
+    _upload(auth_client, "old.txt", b"old")
+    auth_client.post("/new/folder?path=/&name=dir")
+
+    response = auth_client.post(f"/new/file?{query}")
+    assert response.status_code == status
+    assert response.get_json().get("type") == error_type
+    assert _content(auth_client, "/old.txt") == b"old"
+
+
+@pytest.mark.parametrize("path, status", [("/missing.txt", 404), ("/dir", 404), ("/../a", 400)])
+def test_edit_only_existing_files(auth_client, path, status):
+    auth_client.post("/new/folder?path=/&name=dir")
+    assert auth_client.post(f"/edit?path={path}", data=b"x").status_code == status
+    assert _file_names(auth_client.get("/list?path=/").get_json()) == ["dir"]
+
+
+def test_edit_respects_the_storage_limit(app, auth_client):
+    _upload(auth_client, "a.txt", b"x" * 50)
+    app.config["MAX_STORAGE"] = 40
+
+    assert auth_client.post("/edit?path=/a.txt", data=b"y" * 60).status_code == 507
+    assert _content(auth_client, "/a.txt") == b"x" * 50
+    # Making a file smaller is always possible
+    assert auth_client.post("/edit?path=/a.txt", data=b"y" * 45).status_code == 200
+
+
+# ---------------------------------------------------------------------------
 # /upload/file
 # ---------------------------------------------------------------------------
 

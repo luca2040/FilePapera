@@ -53,6 +53,8 @@ body {
 .container {
   display: flex;
   height: 100vh;
+  /* On a phone 100vh includes what is covered by the bars of the browser */
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -127,6 +129,16 @@ body {
 
 .sidebar.active {
   transform: translateX(-100%);
+}
+
+/* Covers the page while the sidebar is open over it, so that a click outside only closes
+   the sidebar. It's used only on small screens, where the sidebar can be closed */
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 998;
 }
 
 .upload-buttons {
@@ -426,7 +438,7 @@ body {
 }
 
 .files:last-child {
-  margin-bottom: 45px;
+  margin-bottom: calc(45px + env(safe-area-inset-bottom));
 }
 
 .files.modal-upload {
@@ -457,9 +469,12 @@ body {
   gap: 10px;
 }
 
-/* Not the whole row, because the buttons on the right have their own color */
-.file-container:has(> .file-info:hover) {
-  background-color: var(--accent-green-transparent);
+/* Not the whole row, because the buttons on the right have their own color.
+   On a touch screen the last touched row would keep the color */
+@media (hover: hover) {
+  .file-container:has(> .file-info:hover) {
+    background-color: var(--accent-green-transparent);
+  }
 }
 
 div[selected] {
@@ -594,6 +609,176 @@ div[selected] {
 .filemargin {
   margin-top: 12px;
   margin-bottom: 12px;
+}
+
+#all-files-container .file-container {
+  -webkit-touch-callout: none;
+}
+
+#all-files-container .file-container:focus {
+  outline: none;
+}
+
+#all-files-container .file-container:focus-visible {
+  outline: 2px solid var(--accent-green);
+  outline-offset: -2px;
+}
+
+#selection-bar {
+  position: fixed;
+  bottom: 20px;
+  left: calc(50% + 130px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 6px 18px;
+  border-radius: 14px;
+  background-color: var(--bg-light);
+  box-shadow: 0 0 0 1px var(--scrollbar-bg), 0 8px 28px rgba(0, 0, 0, 0.6);
+  z-index: 997;
+}
+
+#selection-bar[hidden] {
+  display: none;
+}
+
+/* The bar must not cover the last files */
+.main:has(#selection-bar:not([hidden])) .main-inner {
+  padding-bottom: calc(80px + env(safe-area-inset-bottom));
+}
+
+#selection-count {
+  margin-right: 10px;
+  font-size: 14px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.selection-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-light);
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.selection-button i {
+  color: var(--accent-green);
+  font-size: 16px;
+}
+
+@media (hover: hover) {
+  .selection-button:hover {
+    background-color: var(--accent-green-transparent);
+  }
+}
+
+.selection-button:focus-visible,
+.move-folder:focus-visible,
+.upload-file:focus-visible,
+.upload-folder:focus-visible,
+.modal-save-button:focus-visible {
+  outline: 2px solid var(--accent-green);
+  outline-offset: -2px;
+}
+
+/* MOVE WINDOW */
+
+#move-folders {
+  height: 300px;
+}
+
+.move-folder {
+  flex: none;
+  padding: 14px 20px;
+  border: none;
+  border-bottom: 1px solid var(--scrollbar-bg);
+  background: none;
+  color: var(--text-light);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.move-folder:hover {
+  background-color: var(--accent-green-transparent);
+}
+
+.move-empty {
+  margin: auto;
+  color: var(--light-text);
+}
+
+.modal-save-button:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* SHORTCUTS WINDOW */
+
+.sidebar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 20px;
+}
+
+#shortcuts-list {
+  columns: 2 300px;
+  column-gap: 40px;
+  max-height: calc(100dvh - 140px);
+  overflow-y: auto;
+  outline: none;
+}
+
+#shortcuts-list section {
+  margin-bottom: 24px;
+}
+
+#shortcuts-list h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  break-after: avoid;
+}
+
+.shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 8px 6px 0;
+  font-size: 14px;
+  color: var(--light-text);
+  break-inside: avoid;
+}
+
+.shortcut-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+kbd {
+  padding: 3px 7px;
+  border-radius: 5px;
+  background-color: var(--bg-dark);
+  color: var(--text-light);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .vertical-center {
@@ -1065,9 +1250,21 @@ span.sort-span.value {
   color: var(--light-text);
 }
 
-/* Image */
+.view-save {
+  width: auto;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: bold;
+}
 
-.view-content.image {
+.view-save:disabled {
+  color: var(--border-color);
+  pointer-events: none;
+}
+
+/* Image and video */
+
+.view-content:is(.image, .video) {
   --ratio: calc(var(--image-width) / var(--image-height));
   --fit-width: min(
     var(--image-width) * 1px,
@@ -1095,20 +1292,34 @@ span.sort-span.value {
   cursor: zoom-in;
 }
 
-/* At its real size: the window shows as much of it as possible, and the rest scrolls */
+/* The gestures are handled in previewWindow.js */
+.view-content.image {
+  touch-action: none;
+}
+
+/* Larger than the window, which shows as much of it as possible. --zoom is 1 at the real
+   size of the image */
 .view-content.image.zoomed {
-  width: min(var(--image-width) * 1px, var(--max-width));
-  height: min(var(--image-height) * 1px, var(--max-height));
+  --zoomed-width: calc(var(--image-width) * var(--zoom) * 1px);
+  --zoomed-height: calc(var(--image-height) * var(--zoom) * 1px);
+  width: min(var(--zoomed-width), var(--max-width));
+  height: min(var(--zoomed-height), var(--max-height));
   overflow: auto;
   transition: none;
 }
 
+.view-content.image.zoomed > div {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+
 .view-content.image.zoomed img {
   position: static;
-  display: block;
-  width: calc(var(--image-width) * 1px);
-  height: calc(var(--image-height) * 1px);
-  margin: 0 auto;
+  flex: none;
+  width: var(--zoomed-width);
+  height: var(--zoomed-height);
   cursor: zoom-out;
 }
 
@@ -1119,6 +1330,115 @@ span.sort-span.value {
 /* Shows what is transparent. Not while loading, or it would be seen in the missing part */
 .view-content.image img.loaded {
   background: repeating-conic-gradient(#333 0 25%, #3d3d3d 0 50%) 50% / 20px 20px;
+}
+
+.view-content video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background-color: black;
+}
+
+.view-content audio {
+  color-scheme: dark;
+  position: absolute;
+  inset: 0;
+  width: calc(100% - 40px);
+  margin: auto;
+}
+
+/* Editor */
+
+.view-content.editing {
+  width: min(1000px, var(--max-width));
+  max-width: none;
+  height: var(--max-height);
+  padding: 0;
+  background-color: var(--code-bg);
+  color: var(--text-light);
+}
+
+.editor {
+  display: flex;
+  box-sizing: border-box;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.editing:not(.wraps) .editor {
+  width: max-content;
+}
+
+.editor,
+.view-content .editor pre,
+.view-content .editor code,
+.editor textarea {
+  font: 14px/1.55 ui-monospace, Menlo, Consolas, monospace;
+  tab-size: 4;
+}
+
+.editor-area {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.view-content .editor pre,
+.editor textarea {
+  grid-area: 1 / 1;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 16px 24px 16px 16px;
+  border: none;
+  overflow: hidden;
+  white-space: pre;
+}
+
+.view-content.wraps .editor pre,
+.wraps .editor textarea {
+  padding: 20px 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.view-content .editor code {
+  display: inline;
+  padding: 0;
+  background: none;
+  white-space: inherit;
+}
+
+/* A bold or italic letter could be wider than the one written in the textarea */
+.editor code * {
+  font-weight: inherit !important;
+  font-style: inherit !important;
+}
+
+.editor textarea {
+  height: 100%;
+  resize: none;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text-light);
+}
+
+.editor textarea::selection {
+  background-color: rgba(120, 160, 255, 0.35);
+}
+
+/* On a phone the page is enlarged to write in a smaller text */
+@media (pointer: coarse) {
+  .editor,
+  .view-content .editor pre,
+  .view-content .editor code,
+  .editor textarea {
+    font-size: 16px;
+  }
 }
 
 /* Text, code, markdown and pdf */
@@ -1158,6 +1478,7 @@ span.sort-span.value {
 .view-lines::before {
   content: attr(data-lines);
   display: block;
+  white-space: pre;
   padding: 16px 0 16px 20px;
   text-align: right;
   color: #7f88ad;
@@ -1247,25 +1568,6 @@ span.sort-span.value {
   inset: 0;
   height: auto;
   z-index: 1;
-}
-
-.text-preview {
-  white-space: pre;
-}
-
-.w {
-  white-space: break-word !important;
-}
-
-.cdbg {
-  background-color: var(--code-bg) !important;
-}
-
-.view-pdf {
-  width: 100%;
-  height: calc(100vh - 121px);
-  object-fit: contain;
-  border-radius: 8px;
 }
 
 .loading-container {
@@ -1391,6 +1693,10 @@ span.sort-span.value {
     transform: translateX(0);
   }
 
+  .sidebar.active + .sidebar-backdrop {
+    display: block;
+  }
+
   .menu-btn {
     display: block;
   }
@@ -1446,6 +1752,19 @@ span.sort-span.value {
 
   .view-content.markdown {
     padding: 20px;
+  }
+
+  #selection-bar {
+    left: 50%;
+    bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .selection-button span {
+    display: none;
+  }
+
+  #shortcuts-button {
+    display: none;
   }
 }
 
