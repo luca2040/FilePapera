@@ -8,19 +8,40 @@ function getStorage() {
   return getJSON("/storage");
 }
 
-// {files: [{name, size, file: boolean, creation_date, sort_date, path}]}, or {not_found: true}
+// {files: [{name, size, file: boolean, hidden: boolean, creation_date, sort_date, path}]},
+// or {not_found: true}
 function loadFileList(path) {
   return getJSON(createUrl("/list", { path }));
 }
 
-// Both to rename and to move. Error types: 2 not found, 3 the new path already exists
+// Error types: 2 not found, 3 the new path already exists
 function changePath(oldPath, newPath) {
   const params = { old_path: oldPath, new_path: newPath };
   return requestJSON(createUrl("/reformat", params), { method: "POST" });
 }
 
-function deletePath(path) {
-  return requestJSON(createUrl("/delete", { target: path }), { method: "DELETE" });
+// Returns what could not be moved: {failed: [{path, error, type}]}, with the same types
+function movePaths(paths, folder) {
+  return postJSON("/move", { paths, folder });
+}
+
+// Returns what could not be deleted: {failed: [{path, error, type}]}
+function deletePaths(paths) {
+  return postJSON("/delete", { paths });
+}
+
+// {links: [{token, path, name, file: boolean, creation_date, downloading: boolean}]}
+function loadLinks() {
+  return getJSON("/links");
+}
+
+// Returns the new link, like the ones of loadLinks()
+function createLink(path) {
+  return postJSON("/links", { path });
+}
+
+function deleteLink(token) {
+  return requestJSON(createUrl("/links", { token }), { method: "DELETE" });
 }
 
 // Error types: 1 invalid name, 2 already exists

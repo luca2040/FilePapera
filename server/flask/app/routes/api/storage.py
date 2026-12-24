@@ -17,6 +17,8 @@ MAX_NAME_LENGTH = 255  # Limit of the filesystem, for encoded names
 # Encoded names never start with a dot, so these can't collide with a file of the user
 TMP_PREFIX = ".upload-"
 
+MAC_METADATA_SIGNATURE = b"\x00\x05\x16\x07"
+
 
 def split_path(path: str) -> list[str]:
     return [part for part in path.replace("\\", "/").split("/") if part]
@@ -43,14 +45,39 @@ def get_disk_path(path: str, allow_root: bool = False) -> str:
     return os.path.join(current_app.config["UPLOAD_FOLDER"], *encoded_parts)
 
 
-def list_folder(path: str) -> list[tuple[str, os.DirEntry, os.stat_result]]:
+def is_mac_metadata(name: str) -> bool:
+    """Finder saves tags and other details of "name" in a file called "._name", and how a
+    folder is shown in ".DS_Store". It never shows them."""
+    return name == ".DS_Store" or name.startswith("._")
+
+
+def find_mac_metadata(path: str) -> Optional[str]:
+    """Where the "._name" file of an element is on disk, if it has one"""
+    *folders, name = split_path(path)
+    try:
+        disk_path = get_disk_path("/".join([*folders, f"._{name}"]))
+        with open(disk_path, "rb") as file:
+            signature = file.read(len(MAC_METADATA_SIGNATURE))
+    except (ApiError, OSError):  # Also if the name is too long with the prefix
+        return None
+
+    # It could also be a file of the user with such a name, that must not be lost. Finder
+    # creates its files empty, and then writes them
+    return disk_path if signature in (MAC_METADATA_SIGNATURE, b"") else None
+
+
+def list_folder(
+    path: str, with_mac_metadata: bool = True
+) -> list[tuple[str, os.DirEntry, os.stat_result]]:
     """Returns the name, entry and stats of the elements of a folder on disk"""
     elements = []
 
     for entry in os.scandir(path):
         # Skip files that are not from the user, or that were deleted in the meantime
         with suppress(ValueError, FileNotFoundError):
-            elements.append((decode_name(entry.name), entry, entry.stat()))
+            name = decode_name(entry.name)
+            if with_mac_metadata or not (is_mac_metadata(name) and entry.is_file()):
+                elements.append((name, entry, entry.stat()))
 
     return elements
 
@@ -139,7 +166,7 @@ def zip_folder(path: str) -> zipstream.ZipStream:
 
 
 def _add_to_zip(archive: zipstream.ZipStream, path: str, zip_path: str = "") -> None:
-    for name, entry, _ in list_folder(path):
+    for name, entry, _ in list_folder(path, with_mac_metadata=False):
         # Files can be deleted in the meantime
         with suppress(FileNotFoundError):
             if entry.is_dir():

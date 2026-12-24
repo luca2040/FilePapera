@@ -1,13 +1,24 @@
 import os
 import threading
 import time
-from flask import Flask
+from contextlib import suppress
+from flask import Flask, request
+from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash
 from .utils.Translations import Translations
 
 # The values of the example configuration, which are public
 EXAMPLE_SECRET_KEY = "example_key"
 EXAMPLE_PASSWORD = "example"
+
+READ_SIZE = 256 * 1024
+
+
+class SessionInterface(SecureCookieSessionInterface):
+    """With HTTPS, the browser must never send the session without it"""
+
+    def get_cookie_secure(self, app):
+        return request.is_secure
 
 
 def _periodic_cleanup(app, interval=3600):
@@ -24,16 +35,18 @@ def _periodic_cleanup(app, interval=3600):
                 app.logger.exception("Partial upload cleanup failed")
 
 
-def _clean_interrupted_uploads(app):
+def _clean_interrupted_transfers(app):
     from .routes.api.chunked import fail_interrupted_merges
+    from .routes.api.links import reset_downloads
     from .routes.api.storage import remove_temporary_files
 
     with app.app_context():
         try:
             fail_interrupted_merges()
             remove_temporary_files()
+            reset_downloads()
         except Exception:
-            app.logger.exception("Cleanup of interrupted uploads failed")
+            app.logger.exception("Cleanup of interrupted transfers failed")
 
 
 def _check_config(app):
@@ -63,6 +76,25 @@ def _warn_about_example_config(app):
         app.logger.warning("PASSWORD_HASH is the example one: change the password")
 
 
+def _read_whole_requests(app):
+    """uWSGI closes the connection if a part of the request was not read, like when the
+    login is missing, and then nginx can't send the answer to the client"""
+    next_app = app.wsgi_app
+
+    def answer(environ, start_response):
+        body = environ["wsgi.input"]
+
+        def start(*args):
+            with suppress(OSError):  # The client is gone
+                while body.read(READ_SIZE):
+                    pass
+            return start_response(*args)
+
+        return next_app(environ, start if "uwsgi.version" in environ else start_response)
+
+    app.wsgi_app = answer
+
+
 def _add_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
@@ -78,7 +110,10 @@ def create_app():
     from .routes import routes
     from .routes.auth import auth
     from .routes.api import api
+    from .routes import share
+    from .routes.webdav import add_webdav
 
+    app.session_interface = SessionInterface()
     app.secret_key = app.config["FLASK_SECRET_KEY"]
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
     _check_config(app)
@@ -96,14 +131,18 @@ def create_app():
 
     app.register_blueprint(auth.bp)
     app.register_blueprint(api.bp)
+    app.register_blueprint(share.bp)
 
     routes.register_routes(app)
     app.after_request(_add_security_headers)
+    if app.config["WEBDAV"]:
+        add_webdav(app)
+    _read_whole_requests(app)
 
     # The tests create the app many times, and do these things only when needed
     if os.environ.get("TESTING") != "1":
         build_assets(assets)
-        _clean_interrupted_uploads(app)
+        _clean_interrupted_transfers(app)
 
         cleanup_thread = threading.Thread(target=_periodic_cleanup, args=(app,), daemon=True)
         cleanup_thread.start()

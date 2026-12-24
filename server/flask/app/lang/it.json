@@ -61,6 +61,7 @@
   "sort_name": "nome",
   "sort_date": "data di creazione",
   "sort_size": "dimensione",
+  "show_hidden_files": "Mostra file nascosti",
   "create_file_html": "Crea file",
   "move_label": "Sposta",
   "move_here_html": "Sposta qui",
@@ -96,5 +97,17 @@
   "key_shift": "Maiusc",
   "key_enter": "Invio",
   "key_delete": "Canc",
-  "key_space": "Spazio"
+  "key_space": "Spazio",
+  "public_links": "Link pubblici",
+  "public_links_help": "Chiunque abbia uno di questi link può scaricare il file o la cartella una sola volta, senza accedere. Dopo, il link smette di funzionare.",
+  "no_links": "Nessun link attivo",
+  "create_link_label": "Crea un link pubblico",
+  "delete_link_label": "Elimina il link",
+  "link_in_use": "Download in corso",
+  "copy_label": "Copia",
+  "copied_label": "Copiato",
+  "share_once": "Questo link funziona una sola volta: dopo il download smette di funzionare.",
+  "share_started": "Il download è iniziato. Se si interrompe, ricarica questa pagina per riprovare.",
+  "share_unavailable": "Questo link non è disponibile",
+  "share_unavailable_help": "È già stato usato, è in uso in questo momento oppure è stato eliminato. Chiedine uno nuovo a chi te lo ha mandato."
 }

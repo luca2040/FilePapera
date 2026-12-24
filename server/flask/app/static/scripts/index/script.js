@@ -50,6 +50,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("create-folder-button").onclick = openCreateFolderModal;
 
   document.getElementById("create-file-button").onclick = openCreateFileModal;
+  document.getElementById("links-button").onclick = () => openLinksWindow();
   document.getElementById("shortcuts-button").onclick = openShortcutsWindow;
 
   document.getElementById("selection-move").onclick = openMoveSelectedWindow;

@@ -80,7 +80,7 @@ def test_other_sites_cannot_use_the_session(client):
 
 def test_reading_requests_never_change_files(app):
     """Links from other sites are sent with the session, even with SameSite"""
-    readable = {"/list", "/download", "/storage", "/upload/status"}
+    readable = {"/list", "/download", "/storage", "/links", "/upload/status"}
     rules = [rule for rule in app.url_map.iter_rules() if rule.endpoint[:4] == "api."]
     assert {rule.rule for rule in rules if "GET" in rule.methods} == readable
 
@@ -166,3 +166,24 @@ def test_default_language_is_optional():
         capture_output=True, text=True, check=True,
     ).stdout
     assert output.strip() == "en"
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_with_https_the_session_is_never_sent_without_it(client, scheme):
+    response = client.post(
+        "/login",
+        base_url=f"{scheme}://localhost",
+        data={"username": "admin", "password": "password"},
+    )
+    assert ("Secure" in response.headers["Set-Cookie"]) is (scheme == "https")
+
+
+def test_with_uwsgi_the_whole_request_is_read(app):
+    from io import BytesIO
+
+    for path in ("/upload/chunk", "/dav/a", "/unknown"):
+        body = BytesIO(b"x" * 1024 * 1024)
+        app.test_client().post(
+            path, input_stream=body, environ_overrides={"uwsgi.version": b"2"}
+        )
+        assert body.read() == b""

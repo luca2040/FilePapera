@@ -61,6 +61,7 @@
   "sort_name": "name",
   "sort_date": "creation date",
   "sort_size": "size",
+  "show_hidden_files": "Show hidden files",
   "create_file_html": "Create file",
   "move_label": "Move",
   "move_here_html": "Move here",
@@ -96,5 +97,17 @@
   "key_shift": "Shift",
   "key_enter": "Enter",
   "key_delete": "Delete",
-  "key_space": "Space"
+  "key_space": "Space",
+  "public_links": "Public links",
+  "public_links_help": "Anybody who has one of these links can download the file or folder once, without logging in. After that, the link stops working.",
+  "no_links": "No active links",
+  "create_link_label": "Create a public link",
+  "delete_link_label": "Delete the link",
+  "link_in_use": "Being downloaded",
+  "copy_label": "Copy",
+  "copied_label": "Copied",
+  "share_once": "This link works only once: it stops working after the download.",
+  "share_started": "The download has started. If it gets interrupted, reload this page to try again.",
+  "share_unavailable": "This link is not available",
+  "share_unavailable_help": "It was already used, somebody is using it right now, or it was deleted. Ask the person who sent it to you for a new one."
 }

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{ translations["title_html"] }}</title>
+    <link rel="icon" href="/favicon.ico" />
+    {% assets "main_styles" %}
+    <link rel="stylesheet" href="{{ ASSET_URL }}" />
+    {% endassets %} {% assets "external_styles" %}
+    <link rel="stylesheet" href="{{ ASSET_URL }}" />
+    {% endassets %}
+  </head>
+  <body>
+    <div class="main-inner">
+      <div class="titlebar">
+        <div class="title-container">
+          <img src="{{ url_for('static', filename='icons/name_icon.png') }}"
+          alt="{{ translations["title_html"] }}" class="title-icon" />
+        </div>
+      </div>
+      <div class="modal-background transparent">
+        <div class="login-modal">
+          {% if name %}
+          <div class="modal-title {{ "add-file-icon" if is_file else "add-folder-icon" }}">{{ name }}</div>
+          <p class="links-help">{{ size }}</p>
+          <form method="POST" id="share-form">
+            <p class="links-help">{{ translations["share_once"] }}</p>
+            <button class="modal-save-button share-download">{{ translations["download_label"] }}</button>
+          </form>
+          <script>
+            // The page stays open during the download
+            document.getElementById("share-form").onsubmit = (event) => {
+              setTimeout(() => {
+                event.target.hidden = true;
+                document.getElementById("share-started").hidden = false;
+              });
+            };
+          </script>
+          <p class="links-help" id="share-started" hidden>{{ translations["share_started"] }}</p>
+          {% else %}
+          <div class="modal-title">{{ translations["share_unavailable"] }}</div>
+          <p class="links-help">{{ translations["share_unavailable_help"] }}</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,7 +1,7 @@
 from flask import current_app, render_template, request, session
 
 
-def render_page(template: str) -> str:
+def render_page(template: str, **values) -> str:
     """Renders a page in the language of the url, of the user or of the server"""
     lang = (
         request.args.get("lang")
@@ -13,5 +13,5 @@ def render_page(template: str) -> str:
         lang = translations.default
 
     return render_template(
-        template, lang=lang, translations=translations.get(lang)
+        template, lang=lang, translations=translations.get(lang), **values
     )

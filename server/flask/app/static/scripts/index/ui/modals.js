@@ -69,7 +69,8 @@ function openDeleteModal(title, elements) {
 
   openNamesModal(title, names, async () => {
     try {
-      for (const { path } of elements) await deletePath(path);
+      const { failed } = await deletePaths(elements.map(({ path }) => path));
+      showFailure(failed);
     } catch (error) {
       showError(error);
     }

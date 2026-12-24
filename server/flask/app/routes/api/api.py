@@ -1,17 +1,20 @@
 import os
 import shutil
 import time
-from urllib.parse import quote
-from flask import Blueprint, Response, current_app, request, send_file, session
+from typing import Optional
+from flask import Blueprint, current_app, request, send_file, session
 from werkzeug.exceptions import HTTPException
 
-from . import chunked
+from . import chunked, links
+from .downloads import stream_attachment, without_buffering
 from .errors import ApiError
 from .storage import (
     check_free_space,
     check_hash_format,
+    find_mac_metadata,
     get_disk_path,
     get_storage_size,
+    is_mac_metadata,
     list_folder,
     read_blocks,
     split_path,
@@ -56,6 +59,34 @@ def get_json_field(name: str, expected_type: type, default=None):
     return value
 
 
+def run_on_each(paths: list, action) -> dict:
+    """Continues with the others if one can't be changed, and tells which ones failed"""
+    elements = {tuple(split_path(path)) for path in paths if isinstance(path, str)}
+
+    def follows_another(path) -> bool:
+        """The "._name" files of Finder are changed together with their element"""
+        if not isinstance(path, str):
+            return False
+        *folders, name = split_path(path) or [""]
+        element = (*folders, name[2:])
+        return (
+            name.startswith("._")
+            and element in elements
+            and find_mac_metadata("/".join(element)) is not None
+        )
+
+    failed = []
+    # The list is created before changing anything
+    for path in [path for path in paths if not follows_another(path)]:
+        try:
+            if not isinstance(path, str):
+                raise ApiError("Invalid path", type=1)
+            action(path)
+        except ApiError as error:
+            failed.append({"path": path, "error": error.message, "type": error.type})
+    return {"failed": failed}
+
+
 # ---------------------------------------------------------------------------
 # Files and folders
 # ---------------------------------------------------------------------------
@@ -77,6 +108,7 @@ def list_files_and_folders():
             "name": name,
             "size": stats.st_size if entry.is_file() else None,
             "file": entry.is_file(),
+            "hidden": entry.is_file() and is_mac_metadata(name),
             "creation_date": time.strftime(
                 "%Y-%m-%d", time.localtime(stats.st_ctime)
             ),
@@ -145,15 +177,30 @@ def edit_file():
 
 
 @bp.route("/reformat", methods=["POST"])
-def rename_or_move():
-    old_path = request.args.get("old_path", "")
-    new_path = request.args.get("new_path", "")
+def rename():
+    change_path(request.args.get("old_path", ""), request.args.get("new_path", ""))
+    return {"message": "File or directory renamed/moved"}
 
+
+@bp.route("/move", methods=["POST"])
+def move():
+    folder = get_json_field("folder", str)
+    if not os.path.isdir(get_disk_path(folder, allow_root=True)):
+        raise ApiError("Folder not found", 404)
+
+    def move_into_folder(path):
+        name = split_path(path)[-1] if split_path(path) else ""
+        change_path(path, f"{folder}/{name}")
+
+    return run_on_each(get_json_field("paths", list), move_into_folder)
+
+
+def change_path(old_path: str, new_path: str) -> None:
     old_disk_path = get_disk_path(old_path)
     new_disk_path = get_disk_path(new_path)
 
     if old_disk_path == new_disk_path:
-        return {"message": "Same path"}
+        return
     if not os.path.exists(old_disk_path):
         raise ApiError("File not found", 404, type=2)
     if os.path.exists(new_disk_path):
@@ -163,13 +210,33 @@ def rename_or_move():
     if new_disk_path.startswith(old_disk_path + os.sep):
         raise ApiError("A folder can't be moved inside of itself", type=1)
 
+    metadata = find_mac_metadata(old_path)
     os.rename(old_disk_path, new_disk_path)
-    return {"message": "File or directory renamed/moved"}
+    links.on_path_moved(old_path, new_path)
+    move_mac_metadata(metadata, new_path)
 
 
-@bp.route("/delete", methods=["DELETE"])
-def delete_file_or_folder():
-    disk_path = get_disk_path(request.args.get("target", ""))
+def move_mac_metadata(metadata: Optional[str], new_path: str) -> None:
+    """These files are hidden on the site, so they have to follow their element"""
+    # Left by another element that had this name
+    if old_metadata := find_mac_metadata(new_path):
+        os.remove(old_metadata)
+
+    if metadata:
+        *folders, name = split_path(new_path)
+        try:
+            os.rename(metadata, get_disk_path("/".join([*folders, f"._{name}"])))
+        except (ApiError, OSError):  # Not worth failing, the element was already moved
+            os.remove(metadata)
+
+
+@bp.route("/delete", methods=["POST"])
+def delete():
+    return run_on_each(get_json_field("paths", list), delete_path)
+
+
+def delete_path(path: str) -> None:
+    disk_path = get_disk_path(path)
 
     if not os.path.exists(disk_path):
         raise ApiError("File or folder not found", 404)
@@ -178,8 +245,10 @@ def delete_file_or_folder():
         shutil.rmtree(disk_path)
     else:
         os.remove(disk_path)
+    if metadata := find_mac_metadata(path):
+        os.remove(metadata)
 
-    return {"message": "Deleted successfully"}
+    links.on_path_deleted(path)
 
 
 @bp.route("/download", methods=["GET"])
@@ -192,15 +261,7 @@ def download_file():
 
     if os.path.isdir(disk_path):
         archive = zip_folder(disk_path)
-        response = Response(
-            archive,
-            headers={
-                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.zip",
-                "Content-Length": len(archive),
-            },
-            mimetype="application/zip",
-        )
-        return without_buffering(response)
+        return stream_attachment(archive, len(archive), f"{name}.zip", "application/zip")
 
     if not os.path.isfile(disk_path):
         raise ApiError("File not found", 404)
@@ -216,17 +277,31 @@ def download_file():
     return without_buffering(response)
 
 
-def without_buffering(response: Response) -> Response:
-    """Tells nginx to send the data at the speed of the client. Normally it reads up to
-    1GB in advance, and then nothing for so long that the download is interrupted"""
-    response.headers["X-Accel-Buffering"] = "no"
-    return response
-
-
 @bp.route("/storage", methods=["GET"])
 def get_storage():
     max_size, used_size = get_storage_size()
     return {"used_size": used_size, "max_size": max_size}
+
+
+# ---------------------------------------------------------------------------
+# Public links, used in share.py
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/links", methods=["GET"])
+def get_links():
+    return {"links": links.list_links()}
+
+
+@bp.route("/links", methods=["POST"])
+def create_link():
+    return links.create_link(get_json_field("path", str))
+
+
+@bp.route("/links", methods=["DELETE"])
+def delete_link():
+    links.delete_link(request.args.get("token", ""))
+    return {"message": "Link deleted"}
 
 
 # ---------------------------------------------------------------------------

@@ -368,8 +368,8 @@ def test_download_folder_as_zip(auth_client):
 def test_delete_file(auth_client):
     _upload(auth_client, "gone.txt", b"x")
 
-    response = auth_client.delete("/delete?target=/gone.txt")
-    assert response.status_code == 200
+    response = auth_client.post("/delete", json={"paths": ["/gone.txt"]})
+    assert response.get_json() == {"failed": []}
 
     listing = auth_client.get("/list?path=/").get_json()
     assert listing["files"] == []
@@ -379,16 +379,69 @@ def test_delete_folder(auth_client):
     auth_client.post("/new/folder?path=/&name=myfolder")
     _upload(auth_client, "myfolder/inside.txt", b"x")
 
-    response = auth_client.delete("/delete?target=/myfolder")
-    assert response.status_code == 200
+    response = auth_client.post("/delete", json={"paths": ["/myfolder"]})
+    assert response.get_json() == {"failed": []}
 
     listing = auth_client.get("/list?path=/").get_json()
     assert listing["files"] == []
 
 
-def test_delete_missing(auth_client):
-    response = auth_client.delete("/delete?target=/nope")
+def test_delete_many_continues_after_an_error(auth_client):
+    for name in ("a", "b", "c"):
+        _upload(auth_client, name)
+
+    response = auth_client.post("/delete", json={"paths": ["/a", "/nope", 1, "/c"]})
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "failed": [
+            {"path": "/nope", "error": "File or folder not found", "type": None},
+            {"path": 1, "error": "Invalid path", "type": 1},
+        ]
+    }
+    assert _file_names(auth_client.get("/list?path=/").get_json()) == ["b"]
+
+
+@pytest.mark.parametrize("url", ["/delete", "/move"])
+def test_paths_have_to_be_a_list(auth_client, url):
+    response = auth_client.post(url, json={"paths": "/a", "folder": "/"})
+    assert response.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# /move
+# ---------------------------------------------------------------------------
+
+
+def test_move_many(auth_client):
+    for name in ("a", "b", "dir/b", "dir/sub/x", "c"):
+        _upload(auth_client, name, name.encode())
+
+    paths = ["/a", "/b", "/gone", "/c", "/dir", ""]
+    response = auth_client.post("/move", json={"paths": paths, "folder": "/dir"})
+    failed = {item["path"]: item["type"] for item in response.get_json()["failed"]}
+    assert failed == {"/b": 3, "/gone": 2, "/dir": 1, "": 1}
+
+    assert _file_names(auth_client.get("/list?path=/").get_json()) == ["dir", "b"]
+    assert _file_names(auth_client.get("/list?path=/dir").get_json()) == [
+        "sub",
+        "a",
+        "b",
+        "c",
+    ]
+    assert auth_client.get("/download?filepath=/dir/b").data == b"dir/b"
+
+    response = auth_client.post("/move", json={"paths": ["/dir/sub"], "folder": "/"})
+    assert response.get_json() == {"failed": []}
+    assert auth_client.get("/download?filepath=/sub/x").data == b"dir/sub/x"
+
+
+@pytest.mark.parametrize("folder", ["/gone", "/a"])
+def test_move_to_something_that_is_not_a_folder(auth_client, folder):
+    _upload(auth_client, "a", b"a")
+    _upload(auth_client, "b", b"b")
+    response = auth_client.post("/move", json={"paths": ["/b"], "folder": folder})
     assert response.status_code == 404
+    assert _file_names(auth_client.get("/list?path=/").get_json()) == ["a", "b"]
 
 
 # ---------------------------------------------------------------------------
@@ -1008,8 +1061,8 @@ def test_special_names_work_everywhere(auth_client, name):
     assert names("/") == [name, f"{name}.moved"]
 
     for target in (f"/{name}.moved", folder):
-        response = auth_client.delete("/delete", query_string={"target": target})
-        assert response.status_code == 200
+        response = auth_client.post("/delete", json={"paths": [target]})
+        assert response.get_json() == {"failed": []}
     assert names("/") == []
 
 
@@ -1022,7 +1075,7 @@ def test_delete_and_rename_do_not_touch_similar_names(auth_client):
     assert auth_client.get("/download?filepath=/new").data == b"plus"
 
     _upload(auth_client, "a+b", b"plus")
-    auth_client.delete("/delete", query_string={"target": "/a+b"})
+    auth_client.post("/delete", json={"paths": ["/a+b"]})
     listing = auth_client.get("/list?path=/").get_json()
     assert _file_names(listing) == ["a b", "new"]
 
@@ -1064,7 +1117,6 @@ def test_invalid_paths_are_rejected(auth_client, app, path):
     query = {"query_string": {"path": "/", "name": path}}
     responses = [
         auth_client.get("/download", query_string={"filepath": path}),
-        auth_client.delete("/delete", query_string={"target": path}),
         auth_client.post(
             "/reformat", query_string={"old_path": path, "new_path": "/new"}
         ),
@@ -1073,7 +1125,9 @@ def test_invalid_paths_are_rejected(auth_client, app, path):
         ),
         auth_client.post("/new/folder", **query),
     ]
-    assert [response.status_code for response in responses] == [400] * 5
+    assert [response.status_code for response in responses] == [400] * 4
+    response = auth_client.post("/delete", json={"paths": [path]})
+    assert response.get_json()["failed"][0]["type"] == 1
     assert _file_names(auth_client.get("/list?path=/").get_json()) == ["keep"]
 
 
@@ -1249,7 +1303,7 @@ def test_expired_uploads_are_removed(auth_client, app):
 
 
 def test_uploads_interrupted_by_a_restart(auth_client, app):
-    from app import _clean_interrupted_uploads
+    from app import _clean_interrupted_transfers
     from app.routes.api import chunked
 
     merging, uploading = [_initiate(auth_client)["upload_id"] for _ in range(2)]
@@ -1260,7 +1314,7 @@ def test_uploads_interrupted_by_a_restart(auth_client, app):
     leftover = os.path.join(folder, ".upload-123.tmp")
     open(leftover, "w").close()
 
-    _clean_interrupted_uploads(app)
+    _clean_interrupted_transfers(app)
 
     status = auth_client.get(f"/upload/status?upload_id={merging}").get_json()
     assert status["status"] == "error"
@@ -1271,14 +1325,14 @@ def test_uploads_interrupted_by_a_restart(auth_client, app):
 
 
 def test_startup_cleanup_never_stops_the_server(app, monkeypatch, caplog):
-    from app import _clean_interrupted_uploads
+    from app import _clean_interrupted_transfers
     from app.routes.api import chunked
 
     def broken():
         raise OSError("disk detail")
 
     monkeypatch.setattr(chunked, "fail_interrupted_merges", broken)
-    _clean_interrupted_uploads(app)
+    _clean_interrupted_transfers(app)
     assert "disk detail" in caplog.text
 
 

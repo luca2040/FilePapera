@@ -25,6 +25,7 @@
   --text-light: #f0f0f0;
   --border-color: #666666;
   --light-text: #c0c0c0;
+  --hidden-files-color: #969696;
   --node-size: 12px;
   --node-distance: 2px;
   --scrollbar-bg: #444;
@@ -726,6 +727,77 @@ div[selected] {
   pointer-events: none;
 }
 
+/* PUBLIC LINKS */
+
+.links-help {
+  margin: 0 0 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--light-text);
+}
+
+.links-help:last-child {
+  margin-bottom: 0;
+}
+
+.files#links-list {
+  max-height: min(420px, calc(100dvh - 220px));
+  min-height: 90px;
+  outline: none;
+}
+
+.link-row {
+  flex: none;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--scrollbar-bg);
+}
+
+.link-row:last-child {
+  border-bottom: none;
+}
+
+.link-new {
+  background-color: var(--accent-green-transparent);
+}
+
+.link-info,
+.link-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.link-info {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.link-path {
+  overflow-wrap: anywhere;
+}
+
+.link-date {
+  flex: none;
+  font-size: 14px;
+  color: var(--light-text);
+}
+
+.link-row .link-url {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  background-color: var(--bg-light);
+  text-overflow: ellipsis;
+}
+
+.modal-save-button:is(.link-copy, .share-download) {
+  padding: 8px 16px;
+}
+
+.modal-title + .links-help {
+  margin-top: 8px;
+}
+
 /* SHORTCUTS WINDOW */
 
 .sidebar-top {
@@ -1022,6 +1094,19 @@ span.sort-span.value {
   font-size: 16px;
   font-weight: bold;
   color: var(--error-not-found);
+}
+
+/* Like in Finder. The icon has the color of the name */
+.hidden-file :is(.file-name, .file-size, .file-date) {
+  color: var(--hidden-files-color);
+}
+
+.hidden-file[selected] {
+  --hidden-files-color: #b5b5b5; /* Readable on the color of the selection */
+}
+
+#hidden-files-button[aria-pressed="false"] i {
+  color: var(--hidden-files-color);
 }
 
 .add-folder-icon::before,

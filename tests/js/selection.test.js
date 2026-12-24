@@ -24,7 +24,7 @@ const content = () => ({
   "/a/x": [],
   "/b": [],
 });
-const moves = (server) => server.to("/reformat").map(({ params }) => params);
+const moves = (server) => server.to("/move").map(({ data }) => data);
 
 function pointer(type, name, pointerType, fields = {}) {
   const event = Object.assign(new Event(type, { bubbles: true }), {
@@ -183,10 +183,9 @@ describe("move window", () => {
     expect(byId("move-save").disabled).toBe(false);
     byId("move-save").click();
     expect(isOpen("move")).toBe(false);
-    await vi.waitFor(() => expect(moves(server)).toHaveLength(2));
+    await vi.waitFor(() => expect(moves(server)).toHaveLength(1));
     expect(moves(server)).toEqual([
-      { old_path: "/b", new_path: "/a/b" },
-      { old_path: "/c.txt", new_path: "/a/c.txt" },
+      { paths: ["/b", "/c.txt"], folder: "/a" },
     ]);
   });
 
@@ -200,7 +199,7 @@ describe("move window", () => {
     expect(location.search).toBe("?path=/a"); // The page behind doesn't change
     byId("move-save").click();
     await vi.waitFor(() =>
-      expect(moves(server)).toEqual([{ old_path: "/a/x", new_path: "//x" }])
+      expect(moves(server)).toEqual([{ paths: ["/a/x"], folder: "/" }])
     );
   });
 
@@ -301,8 +300,9 @@ describe("keyboard", () => {
     const folders = content();
     await openPage(folders, {
       handlers: {
-        "/delete": ({ params }) => {
-          folders["/"] = folders["/"].filter(({ path }) => path !== params.target);
+        "/delete": ({ data }) => {
+          folders["/"] = folders["/"].filter(({ path }) => !data.paths.includes(path));
+          return { body: { failed: [] } };
         },
       },
     });
