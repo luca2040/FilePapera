@@ -68,6 +68,53 @@ describe("failed requests", () => {
   });
 });
 
+describe("hidden files", () => {
+  const folders = {
+    "/": [
+      file("/b.jpg"),
+      file("/._b.jpg", { hidden: true }),
+      file("/.env", { hidden: false }),
+    ],
+  };
+  const button = () => byId("hidden-files-button");
+  beforeEach(() => localStorage.clear());
+
+  it("are shown in grey only with the button, which is remembered", async () => {
+    const server = await openPage(folders);
+    expect(names()).toEqual([".env", "b.jpg"]);
+    expect(button().ariaPressed).toBe("false");
+
+    const requests = server.requests?.length;
+    button().click();
+    expect(names()).toEqual(["._b.jpg", ".env", "b.jpg"]);
+    expect(button().ariaPressed).toBe("true");
+    expect(row("._b.jpg").classList).toContain("hidden-file");
+    expect(row(".env").classList).not.toContain("hidden-file");
+    expect(server.requests?.length).toBe(requests);
+
+    await openPage(folders);
+    expect(names()).toHaveLength(3);
+    press("h", document.body);
+    expect(names()).toEqual([".env", "b.jpg"]);
+  });
+
+  it("are not selected anymore when they disappear", async () => {
+    await openPage(folders);
+    button().click();
+    getGlobal("selectAll")();
+    expect(selected()).toHaveLength(3);
+    button().click();
+    expect(selected()).toEqual([".env", "b.jpg"]);
+  });
+
+  it("have no preview", async () => {
+    await openPage(folders);
+    button().click();
+    row("._b.jpg").querySelector(".file-info").dispatchEvent(new MouseEvent("dblclick"));
+    expect(isOpen("view-file")).toBe(false);
+  });
+});
+
 describe("file names", () => {
   const evil = '<img src=x onerror="alert(1)">.txt';
 
@@ -77,7 +124,7 @@ describe("file names", () => {
     expect(names()).toEqual(["<b>dir", evil]);
     expect(document.querySelector("#main-node-group .node b")).toBeNull();
 
-    clickAction(evil, 3);
+    clickAction(evil, 4);
     expect(byId("delete-file-name").textContent).toBe(evil);
     getGlobal("closeModal")();
     await settle();
@@ -113,7 +160,7 @@ describe("order", () => {
     click("c.txt");
     const [requests, entries] = [server.requests.length, history.length];
 
-    const [sortButton, orderButton] = document.querySelectorAll(".sort-button");
+    const [sortButton, orderButton] = ["sort-button", "sort-order-button"].map(byId);
     orderButton.click();
     expect(names()).toEqual(["b", "A", "c.txt", "B.txt", "a.txt"]);
     sortButton.click();
@@ -444,9 +491,10 @@ describe("deleting", () => {
     const folders = { "/": content() };
     const server = await openPage(folders, {
       handlers: {
-        "/delete": async ({ params }) => {
+        "/delete": async ({ data }) => {
           await settle();
-          folders["/"] = folders["/"].filter(({ path }) => path !== params.target);
+          folders["/"] = folders["/"].filter(({ path }) => !data.paths.includes(path));
+          return { body: { failed: [] } };
         },
       },
     });
@@ -458,14 +506,14 @@ describe("deleting", () => {
 
     byId("delete-file-save").click();
     await vi.waitFor(() => expect(names()).toEqual(["b"]));
-    expect(server.to("/delete").map(({ params }) => params.target)).toEqual(["/a", "/c"]);
+    expect(server.to("/delete").map(({ data }) => data)).toEqual([{ paths: ["/a", "/c"] }]);
   });
 
-  it("stops and shows the error if one can't be deleted", async () => {
-    const server = await openPage(
-      { "/": content() },
-      { handlers: { "/delete": () => ({ status: 500, body: { error: "Server error" } }) } }
-    );
+  it.each([
+    ["one can't be deleted", { body: { failed: [{ path: "/a", error: "Not found" }] } }],
+    ["the request fails", { status: 500, body: { error: "Server error" } }],
+  ])("shows the error if %s", async (_, answer) => {
+    const server = await openPage({ "/": content() }, { handlers: { "/delete": () => answer } });
     const requests = server.to("/list").length;
     click("a");
     click("b", { ctrlKey: true });
@@ -478,7 +526,7 @@ describe("deleting", () => {
 
   it("can be cancelled", async () => {
     const server = await openPage({ "/": [folder("/dir")] });
-    clickAction("dir", 3);
+    clickAction("dir", 4);
     expect(byId("delete-file-title").textContent).toBe(TRANSLATIONS.delete_folder);
     byId("delete-file-cancel").click();
     expect(isOpen("delete-file")).toBe(false);
@@ -513,8 +561,7 @@ describe("moving", () => {
       { "/": content },
       {
         handlers: {
-          "/reformat": ({ params }) =>
-            params.old_path === "/a" && { status: 400, body: { error: "Exists", type: 3 } },
+          "/move": () => ({ body: { failed: [{ path: "/a", error: "Exists", type: 3 }] } }),
         },
       }
     );
@@ -523,10 +570,10 @@ describe("moving", () => {
     drop(row("dir").querySelector(".file-info"));
 
     await vi.waitFor(() => expect(isOpen("delete-file")).toBe(true));
-    expect(server.to("/reformat").map(({ params }) => params.new_path)).toEqual([
-      "/dir/a",
-      "/dir/b",
+    expect(server.to("/move").map(({ data }) => data)).toEqual([
+      { paths: ["/a", "/b"], folder: "/dir" },
     ]);
+    expect(alert).not.toHaveBeenCalled();
     expect(byId("delete-file-name").textContent).toBe("a");
     expect(byId("delete-file-cancel").style.display).toBe("none");
     byId("delete-file-save").click();
@@ -573,11 +620,26 @@ describe("moving", () => {
 
   it("shows the other errors", async () => {
     const answer = () => ({ status: 500, body: { error: "Server error" } });
-    await openPage({ "/": content }, { handlers: { "/reformat": answer } });
+    await openPage({ "/": content }, { handlers: { "/move": answer } });
     click("a");
     drop(row("dir").querySelector(".file-info"));
     await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
     expect(isOpen("delete-file")).toBe(false);
+  });
+
+  it("shows both the files already there and the other errors", async () => {
+    const failed = [
+      { path: "/a", error: "Exists", type: 3 },
+      { path: "/b", error: "Not found", type: 2 },
+    ];
+    await openPage({ "/": content }, { handlers: { "/move": () => ({ body: { failed } }) } });
+    click("a");
+    click("b", { ctrlKey: true });
+    drop(row("dir").querySelector(".file-info"));
+    await vi.waitFor(() => expect(isOpen("delete-file")).toBe(true));
+    expect(byId("delete-file-name").textContent).toBe("a");
+    expect(alert.mock.calls[0][0]).toContain("/b: Not found");
+    byId("delete-file-save").click();
   });
 
   it("doesn't move a folder into itself", async () => {
@@ -585,7 +647,7 @@ describe("moving", () => {
     click("dir");
     drop(row("dir").querySelector(".file-info"));
     await settle();
-    expect(server.to("/reformat")).toEqual([]);
+    expect(server.to("/move")).toEqual([]);
   });
 
   it("uploads the files that come from outside", async () => {

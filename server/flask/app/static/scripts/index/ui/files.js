@@ -3,6 +3,9 @@
 // The folder that is in the list
 let displayedPath = null;
 
+// All of its elements, also the ones that are not shown
+let displayedElements = [];
+
 // The data of each row, as received from the server
 const rowElements = new WeakMap();
 
@@ -33,6 +36,11 @@ function createActionButtons(element) {
       label: TRANSLATIONS.move_label,
       icon: "fa-folder-tree",
       onclick: () => openMoveWindow([element]),
+    },
+    {
+      label: TRANSLATIONS.create_link_label,
+      icon: "fa-link",
+      onclick: () => createPublicLink(element),
     },
     {
       label: TRANSLATIONS.delete_label,
@@ -122,6 +130,7 @@ function createFileRow(element) {
     createElement("div", "file-actions", ...createActionButtons(element)),
     ...createActionsDropdown(element)
   );
+  row.classList.toggle("hidden-file", Boolean(element.hidden));
   row.draggable = true;
   row.tabIndex = -1;
   rowElements.set(row, element);
@@ -217,7 +226,13 @@ function createSortButtons() {
     displayRowsInOrder();
   };
 
-  return createElement("div", "sort-button-container", sortButton, orderButton);
+  return createElement(
+    "div",
+    "sort-button-container",
+    createHiddenFilesButton(),
+    sortButton,
+    orderButton
+  );
 }
 
 // Moves the rows that are already in the page, keeping the selection
@@ -231,28 +246,72 @@ function displayRowsInOrder() {
 }
 
 ////////////////////////////////////////
+// Hidden files: the ones that Finder adds, see is_mac_metadata() on the server
 
-// Shows the content of a folder. What was selected and is still there remains selected,
-// because the list is also refreshed when an upload ends
+// Remembered by the browser, because it's a preference and not part of the open page
+const HIDDEN_FILES_KEY = "showHiddenFiles";
+
+function areHiddenFilesShown() {
+  return localStorage.getItem(HIDDEN_FILES_KEY) === "true";
+}
+
+function createHiddenFilesButton() {
+  const icon = createElement("i");
+  const button = createElement("button", "upload-file sort-button margined-right", icon);
+  button.id = "hidden-files-button";
+
+  const update = () => {
+    const isShown = areHiddenFilesShown();
+    icon.className = `fa-solid fa-fw ${isShown ? "fa-eye" : "fa-eye-slash"}`;
+    button.ariaPressed = String(isShown);
+  };
+  update();
+  button.ariaLabel = button.title = TRANSLATIONS.show_hidden_files;
+  button.onclick = () => {
+    localStorage.setItem(HIDDEN_FILES_KEY, !areHiddenFilesShown());
+    update();
+    displayRows(displayedElements, true);
+  };
+  return button;
+}
+
+////////////////////////////////////////
+
+// Shows the content of a folder
 function displayFiles(path, elements) {
-  const selectedPaths = new Set(getSelectedElements().map((element) => element.path));
-  const sortedElements = sortElements(elements, getFileViewOrder());
-  const list = createElement(
-    "div",
-    "all-files-container",
-    ...sortedElements.map(createFileRow)
-  );
+  const selectedPaths = getSelectedPaths();
+  const list = createElement("div", "all-files-container");
   list.id = "all-files-container";
 
   document
     .getElementById("main-files-div")
     .replaceChildren(createPathBar(path), createSortButtons(), list);
 
+  displayRows(elements, displayedPath === path, selectedPaths);
+  displayedPath = path;
+}
+
+function getSelectedPaths() {
+  return new Set(getSelectedElements().map((element) => element.path));
+}
+
+// What was selected and is still there remains selected, because the list is also refreshed
+// when an upload ends
+function displayRows(elements, isSameFolder, selectedPaths = getSelectedPaths()) {
+  const isShown = areHiddenFilesShown();
+  const shownElements = elements.filter(({ hidden }) => isShown || !hidden);
+  displayedElements = elements;
+
+  document
+    .getElementById("all-files-container")
+    .replaceChildren(
+      ...sortElements(shownElements, getFileViewOrder()).map(createFileRow)
+    );
+
   setSelectedRows(
     getAllRows().filter((row) => selectedPaths.has(rowElements.get(row).path))
   );
-  restoreCursor(displayedPath === path);
-  displayedPath = path;
+  restoreCursor(isSameFolder);
 }
 
 function displayNotFound() {

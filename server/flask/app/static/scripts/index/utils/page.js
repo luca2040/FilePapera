@@ -75,6 +75,13 @@ function createElement(tag, className = "", ...children) {
   return element;
 }
 
+// For the requests that change many files, and continue if one of them fails
+function showFailure(failed) {
+  if (failed.length === 0) return;
+  const { path, error } = failed[0];
+  showError(new RequestError(`${path}: ${error}`, 400));
+}
+
 // For errors that have no better place to be shown
 function showError(error) {
   console.error(error);

@@ -70,6 +70,8 @@ export function mockServer(handlers = {}) {
       },
     }),
     "/upload/status": () => ({ body: { status: "completed" } }),
+    "/move": () => ({ body: { failed: [] } }),
+    "/delete": () => ({ body: { failed: [] } }),
     ...handlers,
   };
 

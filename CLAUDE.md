@@ -45,9 +45,17 @@ The container runs uWSGI behind nginx, unless `ENV=development`, which runs the 
 
 **Auth.** One user from env vars, with a salted scrypt hash made by `hash_password.py` (Werkzeug format, single-quoted in `.env` because Compose would expand its `$`) and a Flask session. Every route of the API blueprint requires the login automatically (`before_request`); pages use `@login_required`. The session cookie is `SameSite=Lax`, which still allows GET from other sites, so a GET route must never change anything.
 
-**Routing.** API routes have no prefix (`/list`, `/download`, `POST /reformat` for both rename and move, ...). Unknown URLs redirect to `/index?notfound=true` instead of returning a 404.
+**Routing.** API routes have no prefix (`/list`, `/download`, `POST /reformat` to rename, ...). `POST /move` and `POST /delete` take many paths, continue after an error and answer with the `failed` ones. Unknown URLs redirect to `/index?notfound=true` instead of returning a 404.
 
 **Downloads.** Files go through `send_file`, which uWSGI hands to its offload thread. Folders become an uncompressed zip created while it's sent (`zip_folder`): without compression its size is known, so `Content-Length` lets the browser notice an interrupted download, which would otherwise look complete. Both need `without_buffering()`: otherwise nginx reads 1 GB in advance, then stops reading for longer than the `socket-timeout` of uWSGI, and the download is cut.
+
+**State shared between the processes** is on disk, never in memory: `SharedState` (`utils/shared_state.py`) is a json file, changed only inside `with state.update()`.
+
+**Public links** (`routes/api/links.py`, saved in `UPLOAD_FOLDER/.links.json`; pages in `routes/share.py`, the only ones without login). `GET /share/<token>` only shows a page, because messaging apps open the links to preview them; the `POST` downloads. A link is removed when its download ends, and is available again if it's interrupted, so the data goes through python instead of `send_file`. Code that moves or deletes files has to call `links.on_path_moved()` or `links.on_path_deleted()`.
+
+**WebDAV** (`routes/webdav.py`, at `/dav`, outside of Flask's routing). WsgiDAV handles the protocol; `StorageProvider` maps the paths with `get_disk_path()`, and `FileWriter` writes like the rest of the server. Locks are in a `SharedState`, because the ones of WsgiDAV are in memory. Clients send the password with every request: `Login` remembers the right one, since scrypt is slow, and limits the wrong ones. Finder saves its metadata in `._name` and `.DS_Store` files: `/list` marks them as `hidden` (the page shows them only with the eye button, a preference in `localStorage`), zips leave them out, and code outside of it that moves or deletes an element has to do the same to its `._name` (`find_mac_metadata()`). `litmus` fails only the tests about custom properties, which are not supported.
+
+**Unread requests.** uWSGI has no `post-buffering`, or WebDAV uploads would be saved in `/tmp` first. `_read_whole_requests()` reads what a route didn't, otherwise nginx loses the answer.
 
 **Chunked uploads** (`routes/api/chunked.py`): `/upload/initiate` → `/upload/chunk` → `/upload/complete` → poll `/upload/status`. State lives on disk in `UPLOAD_FOLDER/.partial/<upload_id>/` (`metadata.json` plus chunk files), because production runs 2 uWSGI processes with 16 threads each. Don't keep upload state in memory; guard metadata read-modify-write with the `flock`-based `_get_lock`. `/upload/complete` only starts a background merge thread and returns 202; the merge verifies the SHA-256 and atomically renames into place, and failures surface only through `/upload/status`. Partial uploads expire after 24h. The lock file is created only by `/upload/initiate`: on Docker for Mac, `flock` doesn't work on a file that many requests create at once. `_get_lock` and `_load_metadata` raise `UploadNotFound` for unknown or cancelled uploads and never recreate the folder; it is an `ApiError` with status 404.
 
@@ -64,6 +72,7 @@ The container runs uWSGI behind nginx, unless `ENV=development`, which runs the 
 - `index/ui/selection.js`: selected rows, changed only through `setSelectedRows()`, and the focused row, which is the keyboard cursor. With a mouse a click selects; with a finger it opens, and a long press selects (`isTouchInput` is the last used input, not the kind of device).
 - `index/ui/shortcuts.js`: `SHORTCUT_GROUPS` is the only list of the keyboard shortcuts: it runs them and fills the help window.
 - `index/ui/moveWindow.js`: the window to choose where to move files.
+- `index/ui/linksWindow.js`: the window with the public links.
 - `index/upload.js`: the upload queue. Each item of `filesToProcessList` has exactly one `status` (`UPLOAD_STATUS`), changed only through `setUploadStatus()`, which also redraws the row and the buttons. `processUploadQueue()` uploads the `queued` items one at a time. Every run has its own `AbortController`: once aborted, that run must not touch the item again, because it may already be back in the queue. Files over 10 MB use the chunked flow, smaller ones a single `/upload/file` request; both are hashed client-side first and send `relativePath` as the filename, so folder uploads keep their structure.
 - `index/ui/uploadList.js`: DOM for the upload list. Colors come from the `data-status` attribute in `style.css`.
 - `index/utils/api.js`: requests. The generic helpers at the end (`postJSON`, `sendWithProgress`, `withRetries`) throw a `RequestError` with a `retryable` flag.
@@ -71,7 +80,7 @@ The container runs uWSGI behind nginx, unless `ENV=development`, which runs the 
 
 File names can contain anything: build the DOM with `createElement()` from `page.js` (strings become text), never with `innerHTML`.
 
-`server/config/nginx.conf` caps request bodies at 20M, so the chunk size (5 MB) and the single-request threshold (10 MB) must stay below that. It also limits the login attempts and waits for paused downloads. The README contains a copy of it and of `.env.example`: keep them the same.
+`server/config/nginx.conf` caps request bodies at 20M, so the chunk size (5 MB) and the single-request threshold (10 MB) must stay below that. It also limits the login attempts, waits for paused downloads, has no size limit for `/dav`, and contains the lines for HTTPS, commented. With HTTPS the session cookie is `Secure` (`SessionInterface`). The README contains a copy of it and of `.env.example`: keep them the same.
 
 **JS tests** load the real scripts into the global scope with `loadScript()` from `tests/js/helpers/load.js`. Top-level `const`/`let` bindings aren't on `globalThis`, so read them with `getGlobal("name")`; stub functions from other files on `globalThis`. `tests/js/helpers/uploads.js` has a fake server that answers both `fetch` and `XMLHttpRequest`; `tests/js/helpers/page.js` loads the real `index.html` with all the scripts.
 

@@ -20,6 +20,8 @@ File preview is supported for the most used file types like images, videos, audi
 
 ![Example](https://github.com/user-attachments/assets/23240c12-9cec-4eeb-8768-9441c3dabf1b)
 
+A file or folder can be sent to somebody without an account with a public link, that works for only one download. The files can also be opened as a disk of the computer, with [WebDAV](#webdav).
+
 ## Usage
 
 You can run this server by using the docker image.<br/>
@@ -50,8 +52,12 @@ services:
     restart: always
     ports:
       - 80:80
+      # For HTTPS:
+      # - 443:443
     volumes:
       - ./config/nginx.conf:/etc/nginx/nginx.conf:ro
+      # For HTTPS:
+      # - ./certs:/etc/nginx/certs:ro
 ```
 
 `config/nginx.conf`:<br/>
@@ -74,6 +80,12 @@ http{
 
         listen 80;
 
+        # HTTPS: to use it, remove the # from the lines below and follow the README
+        # listen 443 ssl;
+        # ssl_certificate /etc/nginx/certs/fullchain.pem;
+        # ssl_certificate_key /etc/nginx/certs/privkey.pem;
+        # if ($scheme = http) { return 301 https://$host$request_uri; }
+
         # Files are uploaded in chunks, so this doesn't limit their size
         client_max_body_size 20M;
 
@@ -84,6 +96,25 @@ http{
 
         location = /download {
             # Wait for the downloads that are paused. The default is 1 minute
+            send_timeout 1h;
+            include uwsgi_params;
+            uwsgi_pass upload_server:8080;
+        }
+
+        # The public links
+        location /share/ {
+            send_timeout 1h;
+            include uwsgi_params;
+            uwsgi_pass upload_server:8080;
+        }
+
+        # The uploaded files as a disk. Here they are sent in a single request, of any size
+        location /dav {
+            client_max_body_size 0;
+            uwsgi_request_buffering off;
+            # Copying a large folder or saving a large file takes time, before the answer
+            uwsgi_read_timeout 1h;
+            uwsgi_send_timeout 1h;
             send_timeout 1h;
             include uwsgi_params;
             uwsgi_pass upload_server:8080;
@@ -117,6 +148,9 @@ USERNAME=admin
 # Keep the single quotes, or the parts after the $ would be read as variables
 PASSWORD_HASH='scrypt:32768:8:1$NIXNHOPdOy3NcnBY$c353daa678cc508c43b7898a81f12488b372d96391238ad01c6d3e9a8bcc9aed3f2e40022fbdea7f698c18ee5e6aa673952c8a26dea6e67900f7bf6142656a8a'
 
+# The uploaded files can also be opened as a disk with WebDAV, at /dav. "false" disables it
+WEBDAV=true
+
 # Default language for the whole server (when multi user will be there then each user will have configurable language)
 DEFAULT_LANG=en
 ```
@@ -140,12 +174,45 @@ The template above lives in `server/config/.env.example`. Copy it to `server/con
 cp server/config/.env.example server/config/.env
 ```
 
+### HTTPS
+
+HTTPS is optional, but without it the password and the files can be read by who controls the network. To use it:
+
+1. put the certificate and its key in a `certs` folder next to `compose.yml`, as `fullchain.pem` and `privkey.pem`
+2. in `compose.yml`, remove the `#` from the two lines after `For HTTPS`
+3. in `config/nginx.conf`, remove the `#` from the four lines after `HTTPS`
+4. restart with `docker compose up -d --force-recreate nginx`
+
+HTTP requests are then sent to HTTPS. After renewing the certificate, run `docker compose exec nginx nginx -s reload`.
+
+For a server without a domain, this creates a certificate that is valid for ten years. The browsers show a warning, because nobody guarantees for it. Replace the address with the one of the server:
+
+```sh
+mkdir -p certs
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+  -subj "/CN=192.168.1.10" -addext "subjectAltName=IP:192.168.1.10" \
+  -keyout certs/privkey.pem -out certs/fullchain.pem
+```
+
+### WebDAV
+
+The files are also at `/dav`, for example `http://192.168.1.10/dav`, with the same username and password of the site:
+
+- **macOS**: in Finder, Go > Connect to Server
+- **Windows**: in Explorer, "Map network drive". Windows accepts it only with HTTPS, and with a certificate that it trusts
+- **Linux**: `davs://` (or `dav://` without HTTPS) in the file manager
+- many apps for phones and for backups, like rclone, support it too
+
+Finder also saves its own hidden files (`.DS_Store` and `._name`). The site shows them only with the "Show hidden files" button and leaves them out of the downloaded folders, but they use a bit of space. Other WebDAV programs can see them.
+
 ### Updating from an older version
 
 If the server doesn't start after an update, the reason is in `docker compose logs upload_server`. Installations older than January 2027 need two changes:
 
 - the old SHA-512 `PASSWORD_HASH` is not accepted anymore: create a new one with the `hash_password.py` command above. The password can stay the same
 - the uploaded files belonged to root: change their owner with the `chown` command above
+
+WebDAV and public links also need the current version of `config/nginx.conf`: with an older one, files over 20 MB can't be saved with WebDAV.
 
 ---
 

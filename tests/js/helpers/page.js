@@ -10,6 +10,7 @@ const SCRIPTS = [
   "ui/dragDrop.js",
   "ui/editor.js",
   "ui/files.js",
+  "ui/linksWindow.js",
   "ui/modals.js",
   "ui/moveWindow.js",
   "ui/navigation.js",
@@ -28,6 +29,11 @@ export function loadPage() {
     readFileSync("server/flask/app/lang/en.json", "utf8")
   );
   Element.prototype.scrollIntoView = () => {}; // Not implemented by jsdom
+  // Node has its own, which hides the one of the page and doesn't work without a file
+  Object.defineProperty(globalThis, "localStorage", {
+    value: globalThis.jsdom.window.localStorage,
+    configurable: true,
+  });
   setPageHtml();
   SCRIPTS.forEach((script) => loadScript(`index/${script}`));
 }
@@ -80,7 +86,7 @@ export const click = (name, options) =>
   row(name)
     .querySelector(".file-info")
     .dispatchEvent(new MouseEvent("click", { bubbles: true, ...options }));
-/** index: 0 download, 1 rename, 2 move, 3 delete */
+/** index: 0 download, 1 rename, 2 move, 3 public link, 4 delete */
 export const clickAction = (name, index) =>
   row(name).querySelectorAll(".file-actions button")[index].click();
 export const isOpen = (modal) =>

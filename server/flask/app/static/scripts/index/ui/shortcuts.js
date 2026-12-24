@@ -41,6 +41,11 @@ const SHORTCUT_GROUPS = [
         action: () => runOnTarget(({ path }) => downloadFile(path)),
       },
       {
+        keys: ["l"],
+        label: "create_link_label",
+        action: () => runOnTarget(createPublicLink),
+      },
+      {
         keys: ["Delete", "mod+Backspace"],
         label: "delete_label",
         action: openDeleteSelectedModal,
@@ -57,6 +62,11 @@ const SHORTCUT_GROUPS = [
         keys: ["shift+s"],
         label: "shortcut_reverse",
         action: () => clickElement("sort-order-button"),
+      },
+      {
+        keys: ["h"],
+        label: "show_hidden_files",
+        action: () => clickElement("hidden-files-button"),
       },
       { keys: ["?"], label: "shortcuts_title", action: openShortcutsWindow },
     ],

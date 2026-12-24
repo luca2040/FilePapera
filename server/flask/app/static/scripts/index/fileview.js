@@ -43,7 +43,9 @@ function getCodeLanguage(name) {
 }
 
 // Returns null if the file can't be opened
-function getPreviewType({ name, size }) {
+function getPreviewType({ name, size, hidden }) {
+  if (hidden) return null; // The content of "._photo.jpg" is not an image
+
   const extension = getFileExtension(name);
   let type = Object.keys(EXTENSIONS).find((key) => EXTENSIONS[key].includes(extension));
 

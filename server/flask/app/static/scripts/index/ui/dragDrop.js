@@ -30,17 +30,13 @@ function makeDropTarget(element, path, { highlighted = element, accepts } = {}) 
 }
 
 async function moveElements(elements, folder) {
-  const alreadyPresent = [];
+  const names = new Map(elements.map(({ path, name }) => [path, name]));
+  let alreadyPresent = [];
 
   try {
-    for (const { path, name } of elements) {
-      try {
-        await changePath(path, `${folder}/${name}`);
-      } catch (error) {
-        if (error.type !== 3) throw error;
-        alreadyPresent.push(name);
-      }
-    }
+    const { failed } = await movePaths([...names.keys()], folder);
+    alreadyPresent = failed.filter(({ type }) => type === 3).map(({ path }) => names.get(path));
+    showFailure(failed.filter(({ type }) => type !== 3));
   } catch (error) {
     showError(error);
   }
