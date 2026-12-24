@@ -153,25 +153,36 @@ def download_file():
     name = split_path(path)[-1]
 
     if os.path.isdir(disk_path):
-        return Response(
-            zip_folder(disk_path),
+        archive = zip_folder(disk_path)
+        response = Response(
+            archive,
             headers={
-                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.zip"
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.zip",
+                "Content-Length": len(archive),
             },
             mimetype="application/zip",
         )
+        return without_buffering(response)
 
     if not os.path.isfile(disk_path):
         raise ApiError("File not found", 404)
 
     # Always sent as an attachment, because an uploaded html page opened directly in the
     # browser would run as part of this site. Previews work anyway
-    return send_file(
+    response = send_file(
         disk_path,
         as_attachment=not show_pdf,
         download_name=name,
         mimetype="application/pdf" if show_pdf else None,
     )
+    return without_buffering(response)
+
+
+def without_buffering(response: Response) -> Response:
+    """Tells nginx to send the data at the speed of the client. Normally it reads up to
+    1GB in advance, and then nothing for so long that the download is interrupted"""
+    response.headers["X-Accel-Buffering"] = "no"
+    return response
 
 
 @bp.route("/storage", methods=["GET"])

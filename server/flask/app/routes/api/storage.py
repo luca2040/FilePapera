@@ -129,18 +129,21 @@ def check_hash_format(expected_hash: Optional[str]) -> None:
         raise ApiError("Invalid hash format")
 
 
-def zip_folder(path: str) -> Iterator[bytes]:
-    """Creates the zip while it is being sent, without saving it"""
-    archive = zipstream.ZipFile(
-        mode="w", compression=zipstream.ZIP_DEFLATED, allowZip64=True
-    )
+def zip_folder(path: str) -> zipstream.ZipStream:
+    """Creates the zip while it is being sent, without saving it. The files are not
+    compressed: this way the size is known from the start, and the browser can show the
+    progress and notice if a part is missing."""
+    archive = zipstream.ZipStream(sized=True)
+    _add_to_zip(archive, path)
+    return archive
 
-    for root, _, files in os.walk(path):
-        for file in files:
-            file_path = os.path.join(root, file)
-            relative_path = os.path.relpath(file_path, path)
-            with suppress(ValueError):
-                names = [decode_name(name) for name in relative_path.split(os.sep)]
-                archive.write(file_path, arcname="/".join(names))
 
-    yield from archive
+def _add_to_zip(archive: zipstream.ZipStream, path: str, zip_path: str = "") -> None:
+    for name, entry, _ in list_folder(path):
+        # Files can be deleted in the meantime
+        with suppress(FileNotFoundError):
+            if entry.is_dir():
+                archive.mkdir(zip_path + name)
+                _add_to_zip(archive, entry.path, f"{zip_path}{name}/")
+            else:
+                archive.add_path(entry.path, zip_path + name)

@@ -47,7 +47,9 @@ The container runs uWSGI behind nginx, unless `ENV=development`, which runs the 
 
 **Routing.** API routes have no prefix (`/list`, `/download`, `POST /reformat` for both rename and move, ...). Unknown URLs redirect to `/index?notfound=true` instead of returning a 404.
 
-**Chunked uploads** (`routes/api/chunked.py`): `/upload/initiate` → `/upload/chunk` → `/upload/complete` → poll `/upload/status`. State lives on disk in `UPLOAD_FOLDER/.partial/<upload_id>/` (`metadata.json` plus chunk files), because production runs 2 uWSGI processes with 4 threads each. Don't keep upload state in memory; guard metadata read-modify-write with the `flock`-based `_get_lock`. `/upload/complete` only starts a background merge thread and returns 202; the merge verifies the SHA-256 and atomically renames into place, and failures surface only through `/upload/status`. Partial uploads expire after 24h. The lock file is created only by `/upload/initiate`: on Docker for Mac, `flock` doesn't work on a file that many requests create at once. `_get_lock` and `_load_metadata` raise `UploadNotFound` for unknown or cancelled uploads and never recreate the folder; it is an `ApiError` with status 404.
+**Downloads.** Files go through `send_file`, which uWSGI hands to its offload thread. Folders become an uncompressed zip created while it's sent (`zip_folder`): without compression its size is known, so `Content-Length` lets the browser notice an interrupted download, which would otherwise look complete. Both need `without_buffering()`: otherwise nginx reads 1 GB in advance, then stops reading for longer than the `socket-timeout` of uWSGI, and the download is cut.
+
+**Chunked uploads** (`routes/api/chunked.py`): `/upload/initiate` → `/upload/chunk` → `/upload/complete` → poll `/upload/status`. State lives on disk in `UPLOAD_FOLDER/.partial/<upload_id>/` (`metadata.json` plus chunk files), because production runs 2 uWSGI processes with 16 threads each. Don't keep upload state in memory; guard metadata read-modify-write with the `flock`-based `_get_lock`. `/upload/complete` only starts a background merge thread and returns 202; the merge verifies the SHA-256 and atomically renames into place, and failures surface only through `/upload/status`. Partial uploads expire after 24h. The lock file is created only by `/upload/initiate`: on Docker for Mac, `flock` doesn't work on a file that many requests create at once. `_get_lock` and `_load_metadata` raise `UploadNotFound` for unknown or cancelled uploads and never recreate the folder; it is an `ApiError` with status 404.
 
 ## Frontend (`app/static/scripts`)
 
@@ -64,7 +66,7 @@ The container runs uWSGI behind nginx, unless `ENV=development`, which runs the 
 
 File names can contain anything: build the DOM with `createElement()` from `page.js` (strings become text), never with `innerHTML`.
 
-`server/config/nginx.conf` caps request bodies at 20M, so the chunk size (5 MB) and the single-request threshold (10 MB) must stay below that. It also limits the login attempts. The README contains a copy of it and of `.env.example`: keep them the same.
+`server/config/nginx.conf` caps request bodies at 20M, so the chunk size (5 MB) and the single-request threshold (10 MB) must stay below that. It also limits the login attempts and waits for paused downloads. The README contains a copy of it and of `.env.example`: keep them the same.
 
 **JS tests** load the real scripts into the global scope with `loadScript()` from `tests/js/helpers/load.js`. Top-level `const`/`let` bindings aren't on `globalThis`, so read them with `getGlobal("name")`; stub functions from other files on `globalThis`. `tests/js/helpers/uploads.js` has a fake server that answers both `fetch` and `XMLHttpRequest`; `tests/js/helpers/page.js` loads the real `index.html` with all the scripts.
 

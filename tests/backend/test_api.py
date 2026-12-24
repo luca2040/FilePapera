@@ -1089,6 +1089,57 @@ def test_pdf_preview(auth_client):
     assert response.headers["Content-Disposition"].startswith("inline")
 
 
+def test_folder_download_has_the_right_size(auth_client):
+    """Without the size, a download that stops in the middle looks complete"""
+    contents = {
+        "a.txt": b"a" * 100_000,
+        "empty.txt": b"",
+        "sub/è 日本.txt": b"b",
+        "sub/deep/c+1%.bin": os.urandom(5000),
+    }
+    for name, content in contents.items():
+        _upload(auth_client, f"folder/{name}", content)
+    auth_client.post("/new/folder?path=/folder&name=nothing")
+
+    response = auth_client.get("/download?filepath=/folder")
+    assert int(response.headers["Content-Length"]) == len(response.data)
+
+    archive = zipfile.ZipFile(io.BytesIO(response.data))
+    assert archive.testzip() is None
+    files = {name: archive.read(name) for name in archive.namelist() if name[-1] != "/"}
+    assert files == contents
+    assert "nothing/" in archive.namelist()
+
+
+def test_download_of_an_empty_folder(auth_client):
+    auth_client.post("/new/folder?path=/&name=empty")
+    data = auth_client.get("/download?filepath=/empty").data
+    assert zipfile.ZipFile(io.BytesIO(data)).namelist() == []
+
+
+def test_folder_download_does_not_load_the_files_first(auth_client, app):
+    _upload(auth_client, "folder/a.txt", b"first")
+    _upload(auth_client, "folder/b.txt", b"second")
+    response = auth_client.get("/download?filepath=/folder", buffered=False)
+    size = int(response.headers["Content-Length"])
+
+    # A file that changes during the download must interrupt it, not break the zip silently
+    _upload(auth_client, "folder/b.txt", b"changed size")
+    received = b""
+    with pytest.raises(RuntimeError):
+        for block in response.response:
+            received += block
+    assert 0 < len(received) != size
+
+
+@pytest.mark.parametrize("path", ["/folder", "/folder/a.txt"])
+def test_downloads_follow_the_speed_of_the_client(auth_client, path):
+    """If nginx reads large files in advance, slow downloads are interrupted"""
+    _upload(auth_client, "folder/a.txt", b"data")
+    response = auth_client.get(f"/download?filepath={path}")
+    assert response.headers["X-Accel-Buffering"] == "no"
+
+
 # ---------------------------------------------------------------------------
 # Errors
 # ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@ Jinja2==3.1.6
 MarkupSafe==3.0.2
 uWSGI==2.0.25.1
 Werkzeug==3.1.9
-zipstream-new==1.1.8
+zipstream-ng==1.9.3
 python-dotenv==1.2.2
 Flask-Assets==2.1.0
 webassets==2.0
