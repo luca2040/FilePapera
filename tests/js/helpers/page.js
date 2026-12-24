@@ -11,6 +11,7 @@ const SCRIPTS = [
   "ui/files.js",
   "ui/modals.js",
   "ui/navigation.js",
+  "ui/previewWindow.js",
   "ui/uploadList.js",
   "utils/api.js",
   "utils/constants.js",
