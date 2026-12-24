@@ -25,7 +25,8 @@ jobs:
         run: docker compose build test
 
       - name: run backend tests
-        run: docker compose run --rm test
+        # The tests write in the repository, which belongs to the user of the runner
+        run: docker compose run --rm --user "$(id -u)" test
 
   frontend:
     name: frontend tests (vitest)

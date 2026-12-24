@@ -1,9 +1,13 @@
 import hashlib
 import os
+import re
 import subprocess
 import sys
 
 import pytest
+from werkzeug.security import generate_password_hash
+
+from app import _check_config
 
 
 def test_login_page_get(client):
@@ -94,22 +98,64 @@ def test_page_language(client):
 
 
 def test_example_credentials_are_reported(app, caplog):
-    from app import EXAMPLE_PASSWORD_HASH, EXAMPLE_SECRET_KEY, _warn_about_example_config
+    from app import EXAMPLE_SECRET_KEY, _warn_about_example_config
 
     _warn_about_example_config(app)
     assert caplog.text == ""
 
     app.config["FLASK_SECRET_KEY"] = EXAMPLE_SECRET_KEY
-    app.config["PASSWORD_HASH"] = EXAMPLE_PASSWORD_HASH
+    app.config["PASSWORD_HASH"] = generate_password_hash("example")
     _warn_about_example_config(app)
     assert "FLASK_SECRET_KEY" in caplog.text
     assert "PASSWORD_HASH" in caplog.text
 
 
-def test_example_config_is_the_one_reported():
-    from app import EXAMPLE_PASSWORD_HASH
+@pytest.mark.parametrize("password", ["password", "è $HOME 'a' \"b\"", " a "])
+def test_login_with_a_generated_hash(app, client, monkeypatch, capsys, password):
+    import hash_password
 
-    assert EXAMPLE_PASSWORD_HASH == hashlib.sha512(b"example").hexdigest()
+    monkeypatch.setattr(hash_password, "getpass", lambda _: password)
+    hash_password.main()
+    value = re.search(r"^PASSWORD_HASH='([^']+)'$", capsys.readouterr().out, re.M)[1]
+
+    app.config["PASSWORD_HASH"] = value
+    _check_config(app)
+    client.post("/login", data={"username": "admin", "password": password + "a"})
+    assert client.get("/list").status_code == 401
+    client.post("/login", data={"username": "admin", "password": password})
+    assert client.get("/list").status_code == 200
+
+
+@pytest.mark.parametrize("answers", [["", ""], ["a", "b"]])
+def test_no_hash_for_a_wrong_password(monkeypatch, capsys, answers):
+    import hash_password
+
+    monkeypatch.setattr(hash_password, "getpass", lambda _: answers.pop(0))
+    with pytest.raises(SystemExit):
+        hash_password.main()
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        hashlib.sha512(b"password").hexdigest(),  # The format of the older versions
+        "scrypt:32768:8:1",  # Without quotes, Docker Compose can remove the other parts
+        "scrypt:32768:8:1$" + "a" * 128,
+        "plain$salt$" + "a" * 128,
+    ],
+)
+def test_wrong_password_hash_stops_the_server(app, value):
+    app.config["PASSWORD_HASH"] = value
+    with pytest.raises(RuntimeError, match="PASSWORD_HASH"):
+        _check_config(app)
+
+
+def test_read_only_uploads_folder_stops_the_server(app, monkeypatch):
+    monkeypatch.setattr(os, "access", lambda *args: False)
+    with pytest.raises(RuntimeError, match="can't write in"):
+        _check_config(app)
 
 
 def test_default_language_is_optional():

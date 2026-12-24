@@ -2,11 +2,12 @@ import os
 import threading
 import time
 from flask import Flask
+from werkzeug.security import check_password_hash
 from .utils.Translations import Translations
 
 # The values of the example configuration, which are public
 EXAMPLE_SECRET_KEY = "example_key"
-EXAMPLE_PASSWORD_HASH = "3bb12eda3c298db5de25597f54d924f2e17e78a26ad8953ed8218ee682f0bbbe9021e2f3009d152c911bf1f25ec683a902714166767afbd8e5bd0fb0124ecb8a"
+EXAMPLE_PASSWORD = "example"
 
 
 def _periodic_cleanup(app, interval=3600):
@@ -35,12 +36,30 @@ def _clean_interrupted_uploads(app):
             app.logger.exception("Cleanup of interrupted uploads failed")
 
 
+def _check_config(app):
+    """Stops the server if it couldn't work, with a message that tells what to do"""
+    from .routes.auth.auth_utils import is_password_hash
+
+    if not is_password_hash(app.config["PASSWORD_HASH"]):
+        raise RuntimeError(
+            "PASSWORD_HASH is not valid. Create a new one with hash_password.py, as "
+            "explained in the README, and keep the single quotes around it"
+        )
+
+    folder = app.config["UPLOAD_FOLDER"]
+    if not os.access(folder, os.R_OK | os.W_OK | os.X_OK):
+        raise RuntimeError(
+            f"The server can't write in {folder}. It runs as the user {os.getuid()}, which "
+            "has to be the owner of the folder: see the README"
+        )
+
+
 def _warn_about_example_config(app):
     if app.config["FLASK_SECRET_KEY"] == EXAMPLE_SECRET_KEY:
         app.logger.warning(
             "FLASK_SECRET_KEY is the example one: anybody can log in without password"
         )
-    if app.config["PASSWORD_HASH"] == EXAMPLE_PASSWORD_HASH:
+    if check_password_hash(app.config["PASSWORD_HASH"], EXAMPLE_PASSWORD):
         app.logger.warning("PASSWORD_HASH is the example one: change the password")
 
 
@@ -61,9 +80,9 @@ def create_app():
     from .routes.api import api
 
     app.secret_key = app.config["FLASK_SECRET_KEY"]
-    _warn_about_example_config(app)
-
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+    _check_config(app)
+    _warn_about_example_config(app)
 
     translations_obj = Translations(
         os.path.join(os.path.dirname(__file__), "lang"),

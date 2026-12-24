@@ -111,21 +111,39 @@ MAX_STORAGE=10000000000
 FLASK_SECRET_KEY=example_key
 # Username
 USERNAME=admin
-# Password sha512 hash (this is "example").
-# Create your own with: printf 'your password' | openssl dgst -sha512
-PASSWORD_HASH=3bb12eda3c298db5de25597f54d924f2e17e78a26ad8953ed8218ee682f0bbbe9021e2f3009d152c911bf1f25ec683a902714166767afbd8e5bd0fb0124ecb8a
+# Password hash (this is "example"). The README explains how to create your own.
+# Keep the single quotes, or the parts after the $ would be read as variables
+PASSWORD_HASH='scrypt:32768:8:1$NIXNHOPdOy3NcnBY$c353daa678cc508c43b7898a81f12488b372d96391238ad01c6d3e9a8bcc9aed3f2e40022fbdea7f698c18ee5e6aa673952c8a26dea6e67900f7bf6142656a8a'
 
 # Default language for the whole server (when multi user will be there then each user will have configurable language)
 DEFAULT_LANG=en
 ```
 
-**Change the secret key and the password before using the server**: the ones above are public.
+**Change the secret key and the password before using the server**: the ones above are public. This command asks for a password and prints the `PASSWORD_HASH` line to copy in `config/.env`:
+
+```sh
+docker run --rm -it --pull always ghcr.io/luca2040/filepapera:latest python hash_password.py
+```
+
+The server doesn't run as root, but as the user with id 1000, which has to be the owner of the uploads folder. On Linux, before starting it:
+
+```sh
+mkdir -p uploads
+sudo chown -R 1000:1000 uploads
+```
 
 The template above lives in `server/config/.env.example`. Copy it to `server/config/.env` before running:
 
 ```sh
 cp server/config/.env.example server/config/.env
 ```
+
+### Updating from an older version
+
+If the server doesn't start after an update, the reason is in `docker compose logs upload_server`. Installations older than January 2027 need two changes:
+
+- the old SHA-512 `PASSWORD_HASH` is not accepted anymore: create a new one with the `hash_password.py` command above. The password can stay the same
+- the uploaded files belonged to root: change their owner with the `chown` command above
 
 ---
 
@@ -138,6 +156,8 @@ From `server/`, the whole `flask` folder is mounted into the container, so any e
 ```sh
 docker compose up --build
 ```
+
+To create a password hash, use `docker compose run --rm upload_server python hash_password.py`.
 
 The server is exposed on `localhost:5000`. Python files trigger a Flask reload, while JS/CSS bundles are rebuilt automatically by Flask-Assets (with hash-versioned URLs, so no browser cache busting is needed).
 
