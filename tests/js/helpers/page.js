@@ -4,23 +4,27 @@ import { getGlobal, loadScript } from "./load.js";
 import { mockServer } from "./uploads.js";
 
 const SCRIPTS = [
-  "fileview.js",
-  "script.js",
-  "upload.js",
-  "ui/dragDrop.js",
-  "ui/editor.js",
-  "ui/files.js",
-  "ui/linksWindow.js",
-  "ui/modals.js",
-  "ui/moveWindow.js",
-  "ui/navigation.js",
-  "ui/previewWindow.js",
-  "ui/selection.js",
-  "ui/shortcuts.js",
-  "ui/uploadList.js",
-  "utils/api.js",
-  "utils/constants.js",
-  "utils/page.js",
+  "index/fileview.js",
+  "index/script.js",
+  "index/upload.js",
+  "index/ui/dragDrop.js",
+  "index/ui/editor.js",
+  "index/ui/files.js",
+  "index/ui/linksWindow.js",
+  "index/ui/modals.js",
+  "index/ui/moveWindow.js",
+  "index/ui/navigation.js",
+  "index/ui/previewWindow.js",
+  "index/ui/selection.js",
+  "index/ui/shortcuts.js",
+  "index/ui/uploadList.js",
+  "index/utils/api.js",
+  "index/utils/constants.js",
+  "index/utils/page.js",
+  "smoke/figure.js",
+  "smoke/shaders.js",
+  "smoke/simulation.js",
+  "smoke/smoke.js",
 ];
 
 /** Loads the real page with all of its scripts, in the same order as the bundle */
@@ -34,11 +38,12 @@ export function loadPage() {
     value: globalThis.jsdom.window.localStorage,
     configurable: true,
   });
+  HTMLCanvasElement.prototype.getContext = () => null; // No WebGL, so no smoke
   setPageHtml();
-  SCRIPTS.forEach((script) => loadScript(`index/${script}`));
+  SCRIPTS.forEach((script) => loadScript(script));
 }
 
-function setPageHtml() {
+export function setPageHtml() {
   const html = readFileSync("server/flask/app/templates/index.html", "utf8");
   const body = html.slice(html.indexOf("<body>") + 6, html.indexOf("</body>"));
   document.body.innerHTML = body.replace(/{%.*?%}|{{.*?}}|<script.*?<\/script>/gs, "");
@@ -89,6 +94,9 @@ export const click = (name, options) =>
 /** index: 0 download, 1 rename, 2 move, 3 public link, 4 delete */
 export const clickAction = (name, index) =>
   row(name).querySelectorAll(".file-actions button")[index].click();
+/** The messages shown above the page */
+export const toasts = () =>
+  Array.from(document.querySelectorAll("#toasts .toast"), (toast) => toast.textContent);
 export const isOpen = (modal) =>
   document.getElementById(`${modal}-modal`).style.display === "flex";
 export const press = (key, target = document.activeElement, options = {}) =>

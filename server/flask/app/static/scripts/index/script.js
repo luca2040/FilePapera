@@ -63,8 +63,28 @@ document.addEventListener("DOMContentLoaded", () => {
       document.getElementById(`${type}-selection-input`).click();
   }
 
-  document.querySelector(".tree").addEventListener("scroll", scrollTree);
+  document.getElementById("upload-pill").onclick = () => openUploadWindow(getPagePath());
+
+  const smokeButton = document.getElementById("smoke-button");
+  const updateSmokeButton = () => {
+    smokeButton.hidden = !isSmokeSupported();
+    smokeButton.ariaPressed = String(isSmokeEnabled());
+  };
+  smokeButton.onclick = () => {
+    setSmokeEnabled(!isSmokeEnabled());
+    updateSmokeButton();
+  };
+  document.addEventListener("smokebroken", updateSmokeButton);
+  startSmoke();
+  updateSmokeButton();
 });
+
+// Without this, dropping a file where it can't be uploaded would open it instead of the page
+for (const type of ["dragover", "drop"]) {
+  document.addEventListener(type, (event) => {
+    if (event.dataTransfer && isFileDrag(event)) event.preventDefault();
+  });
+}
 
 document.addEventListener("keydown", (event) => onShortcut(event));
 
@@ -83,11 +103,12 @@ document.addEventListener("click", (event) => {
   const isBackground = target.matches(".modal-background") && !wasPressedInWindow;
   if (isBackground || target.closest("[data-close-modal]")) closeModal();
   if (!target.closest(".sidebar, .menu-btn")) closeSidebar();
-  closeDropdowns();
+  if (!target.closest("#actions-menu")) closeActionsMenu();
 
   const isSelecting = event.shiftKey || event.ctrlKey || event.metaKey;
   const keepsSelection =
-    ".file-container, .modal-background, #selection-bar, .sort-button, .sidebar-backdrop";
+    ".file-container, .modal-background, #selection-bar, .toolbar, .sidebar-backdrop, " +
+    "#actions-menu, #upload-pill, .toast";
   if (!target.closest(keepsSelection) && !isSelecting) deselectAll();
 });
 
@@ -102,8 +123,10 @@ document.addEventListener("dragstart", (event) => {
   setTimeout(() => image.remove(), 0);
 });
 
+document.addEventListener("scroll", () => closeActionsMenu(), { capture: true, passive: true });
+
 window.addEventListener("resize", () => {
-  closeDropdowns();
+  closeActionsMenu();
   updateZoom();
   if (window.innerWidth >= 768) closeSidebar();
 });

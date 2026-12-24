@@ -6,6 +6,8 @@ function openModal(id) {
   document.getElementById(id).style.display = "flex";
   // Or the tab key would go to what is behind the window
   document.querySelector(".container").inert = true;
+  updateSmoke();
+  updateUploadPill();
   if (!history.state?.modal) history.pushState({ modal: true }, "");
 }
 
@@ -17,6 +19,8 @@ function hideModals() {
   });
   clearPreview();
   document.querySelector(".container").inert = false;
+  updateSmoke();
+  updateUploadPill();
 
   // Continue with the keyboard from where it was
   const row = getCursorRow();
@@ -42,29 +46,36 @@ function isModalOpen() {
 }
 
 // Shows a list of names. Without onConfirm it's only a message.
+// saveLabel: what the button that confirms does
 // opensWindow: if onConfirm then opens another window
 function openNamesModal(
   title,
   names,
   onConfirm = null,
-  { help = "", isDangerous = true, opensWindow = false } = {}
+  {
+    help = "",
+    saveLabel = TRANSLATIONS.ok_button_html,
+    isDangerous = false,
+    opensWindow = false,
+  } = {}
 ) {
   const saveButton = document.getElementById("delete-file-save");
   const helpText = document.getElementById("delete-file-help");
   helpText.textContent = help;
   helpText.hidden = !help;
-  saveButton.classList.toggle("dangerous", isDangerous);
+  saveButton.textContent = saveLabel;
+  saveButton.className = `button ${isDangerous ? "dangerous" : "primary"}`;
 
   document.getElementById("delete-file-title").textContent = title;
   document
     .getElementById("delete-file-name")
     .replaceChildren(
       ...names.map((name) =>
-        createElement("div", "file-container modal-upload no-text-select", name)
+        createElement("div", "name-row no-text-select", name)
       )
     );
   document.getElementById("delete-file-cancel").style.display = onConfirm
-    ? "inline-block"
+    ? ""
     : "none";
   saveButton.onclick = async () => {
     // closeModal() goes back in the history a moment later, and that would also close the
@@ -85,7 +96,7 @@ function openNamesModal(
 function openDeleteModal(title, elements) {
   const names = elements.map(({ name }) => name);
 
-  openNamesModal(title, names, async () => {
+  const remove = async () => {
     try {
       const { failed } = await deletePaths(elements.map(({ path }) => path));
       showFailure(failed);
@@ -93,6 +104,10 @@ function openDeleteModal(title, elements) {
       showError(error);
     }
     await reloadFilesRequest();
+  };
+  openNamesModal(title, names, remove, {
+    saveLabel: TRANSLATIONS.delete_label,
+    isDangerous: true,
   });
 }
 
@@ -146,6 +161,10 @@ function openRenameModal(element) {
   openNameModal("file-rename", element.name, errorMessages, (newName) =>
     changePath(element.path, `${folder}/${newName || element.name}`)
   );
+  // What usually changes is not the extension
+  const extensionStart = element.file ? element.name.lastIndexOf(".") : -1;
+  const end = extensionStart > 0 ? extensionStart : element.name.length;
+  document.getElementById("file-rename-input").setSelectionRange(0, end);
 }
 
 function openCreateFolderModal() {
@@ -189,6 +208,7 @@ function openUploadWindow(path) {
   document
     .getElementById("upload-file-pathbar")
     .replaceChildren(createPathBar(path, { clickable: false }));
+  makeDropTarget(document.getElementById("upload-drop-area"), path, { accepts: isFileDrag });
 
   for (const id of ["file-selection-input", "folder-selection-input"]) {
     const input = document.getElementById(id);
@@ -199,7 +219,8 @@ function openUploadWindow(path) {
     };
   }
 
-  clearFinishedUploads();
+  // Until the last one is uploaded, they are part of the total
+  if (!hasPendingUploads()) clearFinishedUploads();
   displayUploadList();
   openModal("upload-file-modal");
   document.getElementById("file-selection-input-button").focus();

@@ -121,7 +121,7 @@ async function saveEditedFile() {
   } catch (error) {
     // Not showError(), that can leave the page and lose the text
     console.error(error);
-    alert(`${TRANSLATIONS.error_saving_file} ${error.message}`);
+    showToast(`${TRANSLATIONS.error_saving_file} ${error.message}`);
     return;
   } finally {
     current.isSaving = false;

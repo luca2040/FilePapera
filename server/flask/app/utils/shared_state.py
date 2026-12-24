@@ -5,9 +5,21 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
+
+
+def read_json(path: Path) -> dict:
+    """Reads a file that another process could be replacing. In the folders that Docker on a
+    Mac shares with the computer, during os.replace() the file doesn't exist for a moment"""
+    for _ in range(2):
+        try:
+            return json.loads(path.read_text())
+        except FileNotFoundError:
+            time.sleep(0.002)
+    return json.loads(path.read_text())
 
 
 class SharedState:
@@ -22,7 +34,7 @@ class SharedState:
 
     def read(self) -> dict:
         try:
-            return json.loads(self._path.read_text())
+            return read_json(self._path)
         except FileNotFoundError:
             return {}
 

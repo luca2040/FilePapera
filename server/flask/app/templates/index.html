@@ -4,12 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <title>{{ translations["title_html"] }}</title>
-    <link rel="icon" href="favicon.ico" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="{{ url_for('static', filename='icons/favicon.svg') }}" type="image/svg+xml" />
     {% assets "main_styles" %}
     <link rel="stylesheet" href="{{ ASSET_URL }}" />
     {% endassets %} {% assets "external_styles" %}
     <link rel="stylesheet" href="{{ ASSET_URL }}" />
-    {% endassets %} {% assets "external_scripts" %}
+    {% endassets %}
+    {% assets "external_scripts" %}
     <script type="text/javascript" src="{{ ASSET_URL }}"></script>
     {% endassets %}
     <script>
@@ -18,21 +20,74 @@
   </head>
   <body>
     <div class="container">
-      <div class="titlebar">
-        <button class="menu-btn" onclick="toggleSidebar()">
-          {{ translations["menu_button_html"] }}
+      <header class="titlebar">
+        <button
+          class="menu-btn view-button"
+          onclick="toggleSidebar()"
+          title="{{ translations["menu_label"] }}"
+          aria-label="{{ translations["menu_label"] }}"
+        >
+          <i class="fa fa-bars"></i>
         </button>
-        <div class="title-container">
-          <img src="{{ url_for('static', filename='icons/name_icon.png') }}"
-          alt="{{ translations["title_html"] }}" class="title-icon" />
-        </div>
-      </div>
+        <img src="{{ url_for('static', filename='icons/logo.svg') }}" alt="{{ translations["title_html"] }}" class="logo" />
+      </header>
 
-      <div class="sidebar">
-        <div class="sidebar-top">
-          <a href="/logout" style="color: var(--light-text)"
-            >{{ translations["logout_html"] }}</a
+      <nav class="sidebar">
+        <img src="{{ url_for('static', filename='icons/logo.svg') }}" alt="{{ translations["title_html"] }}" class="logo" />
+
+        <div class="sidebar-actions">
+          <button class="button primary" id="upload-file-button">
+            <i class="fa fa-fw fa-arrow-up"></i>
+            <span>{{ translations["upload_html"] }}</span>
+            <kbd>U</kbd>
+          </button>
+          <button class="nav-button" id="create-folder-button">
+            <i class="fa fa-fw fa-folder-plus"></i>
+            <span>{{ translations["create_folder_html"] }}</span>
+            <kbd>N</kbd>
+          </button>
+          <button class="nav-button" id="create-file-button">
+            <i class="fa fa-fw fa-file-lines"></i>
+            <span>{{ translations["create_file_html"] }}</span>
+            <kbd>T</kbd>
+          </button>
+          <button class="nav-button" id="links-button">
+            <i class="fa fa-fw fa-link"></i>
+            <span>{{ translations["public_links"] }}</span>
+          </button>
+        </div>
+
+        <div class="tree scrollable">
+          <button class="node" id="root-node">
+            <i class="fa fa-fw fa-house"></i><span>{{ translations["root_folder"] }}</span>
+          </button>
+          <ul id="main-node-group">
+            <!-- Dynamically generated content -->
+          </ul>
+        </div>
+
+        <div class="storage" id="storage">
+          <div class="storage-info" id="storage-bar-info">
+            <!-- Dynamically generated content -->
+          </div>
+          <div class="storage-bar">
+            <div class="storage-progress" id="storage-bar-progress"></div>
+          </div>
+        </div>
+
+        <div class="sidebar-bottom">
+          <a class="view-button" href="/logout" title="{{ translations["logout_html"] }}" aria-label="{{ translations["logout_html"] }}">
+            <i class="fa fa-arrow-right-from-bracket"></i>
+          </a>
+          <span class="spacer"></span>
+          <button
+            class="view-button"
+            id="smoke-button"
+            title="{{ translations["smoke_label"] }}"
+            aria-label="{{ translations["smoke_label"] }}"
           >
+            <i class="fa fa-smog"></i>
+          </button>
           <button
             class="view-button"
             id="shortcuts-button"
@@ -42,52 +97,11 @@
             <i class="fa fa-keyboard"></i>
           </button>
         </div>
-
-        <div class="separator"></div>
-
-        <div class="upload-buttons">
-          <button class="upload-file" id="upload-file-button">
-            <span class="icon-container"><i class="fas fa-file-upload"></i></span>
-            <span>{{ translations["upload_file_html"] }}</span>
-          </button>
-          <button class="upload-folder" id="create-folder-button">
-            <span class="icon-container"><i class="fas fa-folder-plus"></i></span>
-            <span>{{ translations["create_folder_html"] }}</span>
-          </button>
-          <button class="upload-file" id="create-file-button">
-            <span class="icon-container"><i class="fas fa-file-alt"></i></span>
-            <span>{{ translations["create_file_html"] }}</span>
-          </button>
-          <button class="upload-file" id="links-button">
-            <span class="icon-container"><i class="fas fa-link"></i></span>
-            <span>{{ translations["public_links"] }}</span>
-          </button>
-        </div>
-
-        <div class="separator"></div>
-
-        <div class="tree scrollable">
-          <ul class="tree-root">
-            <li>
-              <div class="node node-main current-less" id="root-node"></div>
-              <ul id="main-node-group">
-                <!-- Dynamically generated content -->
-              </ul>
-            </li>
-          </ul>
-        </div>
-
-        <div class="storage-info no-text-select" id="storage-bar-info">
-          <!-- Dynamically generated content -->
-        </div>
-        <div class="storage-bar">
-          <div class="storage-progress" id="storage-bar-progress"></div>
-        </div>
-      </div>
+      </nav>
 
       <div class="sidebar-backdrop"></div>
 
-      <div class="main">
+      <main class="main" data-smoke-figure>
         <div class="main-inner scrollable" id="main-total-div">
           <div class="files" id="main-files-div">
             <!-- Dynamically generated content -->
@@ -109,206 +123,197 @@
             <i class="fa fa-xmark"></i>
           </button>
         </div>
-      </div>
+
+        <button id="upload-pill" hidden>
+          <span class="upload-ring" id="upload-pill-ring"><i class="fa"></i></span>
+          <span id="upload-pill-text"></span>
+        </button>
+      </main>
     </div>
 
+    <div id="toasts" role="alert"></div>
+
     <div class="modal-background" id="file-rename-modal">
-      <div class="rename-modal">
-        <div class="modal-header">
-          <div class="modal-title" id="file-rename-title"></div>
+      <div class="window small" role="dialog" aria-modal="true" aria-labelledby="file-rename-title">
+        <div class="window-header">
+          <h1 class="window-title" id="file-rename-title"></h1>
           <button
-            class="file-action-button modal-close-button"
+            class="view-button"
+            title="{{ translations["close_button_html"] }}"
+            aria-label="{{ translations["close_button_html"] }}"
             data-close-modal
-          ></button>
+          >
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
-        <div
-          class="error"
-          style="display: none; margin-bottom: 20px"
-          id="file-rename-error"
-        ></div>
-        <input class="rename-modal-input" id="file-rename-input" />
-        <button class="modal-save-button" id="file-rename-save">
-          {{ translations["ok_button_html"] }}
-        </button>
+        <input class="input" id="file-rename-input" aria-describedby="file-rename-error" autocomplete="off" />
+        <div class="error" id="file-rename-error" role="alert" style="display: none"></div>
+        <div class="window-buttons">
+          <button class="button" data-close-modal>{{ translations["cancel_button_html"] }}</button>
+          <button class="button primary" id="file-rename-save">{{ translations["rename_label"] }}</button>
+        </div>
       </div>
     </div>
 
     <div class="modal-background" id="delete-file-modal">
-      <div class="delete-modal">
-        <div class="modal-header">
-          <div class="modal-title" id="delete-file-title"></div>
+      <div class="window small" role="dialog" aria-modal="true" aria-labelledby="delete-file-title">
+        <div class="window-header">
+          <h1 class="window-title" id="delete-file-title"></h1>
           <button
-            class="file-action-button modal-close-button"
+            class="view-button"
+            title="{{ translations["close_button_html"] }}"
+            aria-label="{{ translations["close_button_html"] }}"
             data-close-modal
-          ></button>
+          >
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
-        <p class="links-help" id="delete-file-help" hidden></p>
-        <div class="files modal-upload scrollable" id="delete-file-name"></div>
-        <div style="align-items: left">
-          <button class="modal-save-button delete-ok" id="delete-file-save">
-            {{ translations["ok_button_html"] }}
-          </button>
-          <button class="modal-save-button" id="delete-file-cancel" data-close-modal>
-            {{ translations["cancel_button_html"] }}
-          </button>
+        <p class="help" id="delete-file-help" hidden></p>
+        <div class="names scrollable" id="delete-file-name"></div>
+        <div class="window-buttons">
+          <button class="button" id="delete-file-cancel" data-close-modal>{{ translations["cancel_button_html"] }}</button>
+          <button class="button" id="delete-file-save"></button>
         </div>
       </div>
     </div>
 
     <div class="modal-background" id="upload-file-modal">
-      <div class="upload-modal scrollable">
-        <div class="modal-header">
-          <div class="modal-title">{{ translations["upload_file_html"] }}</div>
+      <div class="window upload-window" role="dialog" aria-modal="true" aria-labelledby="upload-file-modal-title">
+        <div class="window-header">
+          <h1 class="window-title" id="upload-file-modal-title">{{ translations["upload_html"] }}</h1>
           <button
-            class="file-action-button modal-close-button"
+            class="view-button"
+            title="{{ translations["close_button_html"] }}"
+            aria-label="{{ translations["close_button_html"] }}"
             data-close-modal
-          ></button>
+          >
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
         <div id="upload-file-pathbar"></div>
 
-        <div class="modal-grid-wrapper">
-          <button
-            class="upload-file file-input"
-            id="file-selection-input-button"
-          >
-            {{ translations["upload_file_html"] }}
-          </button>
-          <input
-            type="file"
-            id="file-selection-input"
-            style="display: none"
-            multiple
-          />
-
-          <button
-            class="upload-folder file-input"
-            id="folder-selection-input-button"
-          >
-            {{ translations["upload_folder_html"] }}
-          </button>
-          <input
-            type="file"
-            id="folder-selection-input"
-            style="display: none"
-            webkitdirectory
-          />
-
-          <button
-            class="replace-files file-input"
-            id="main-replace-button"
-            style="display: none;"
-          ></button>
-          <button
-            class="replace-files file-input retry-files"
-            id="main-retry-button"
-            style="display: none;"
-          ></button>
-          <button
-            class="replace-files file-input cancel-files"
-            id="main-cancel-button"
-            style="display: none;"
-          ></button>
+        <div class="drop-area" id="upload-drop-area">
+          <i class="fa fa-cloud-arrow-up"></i>
+          <span class="drop-help">{{ translations["drop_help"] }}</span>
+          <div class="drop-buttons">
+            <button class="button" id="file-selection-input-button">{{ translations["upload_file_html"] }}</button>
+            <button class="button" id="folder-selection-input-button">{{ translations["upload_folder_html"] }}</button>
+          </div>
+          <input type="file" id="file-selection-input" hidden multiple />
+          <input type="file" id="folder-selection-input" hidden webkitdirectory />
         </div>
 
-        <div
-          class="files modal-upload scrollable"
-          id="new-files-uploading-list"
-        ></div>
-
-        <div style="align-items: left">
-          <button class="modal-save-button" data-close-modal>
-            {{ translations["close_button_html"] }}
-          </button>
+        <div class="upload-summary" id="upload-summary" hidden>
+          <span class="upload-summary-title" id="upload-summary-title"></span>
+          <span class="upload-summary-details" id="upload-summary-details"></span>
+          <div class="upload-summary-buttons">
+            <button class="button warning" id="main-replace-button" style="display: none"></button>
+            <button class="button" id="main-retry-button" style="display: none"></button>
+            <button class="button" id="main-cancel-button" style="display: none"></button>
+          </div>
+          <div class="upload-total"><div id="upload-total-progress"></div></div>
         </div>
+
+        <div class="upload-list scrollable" id="new-files-uploading-list"></div>
       </div>
     </div>
 
     <div class="modal-background" id="folder-create-modal">
-      <div class="rename-modal">
-        <div class="modal-header">
-          <div class="modal-title">
-            {{ translations["create_folder_html"] }}
-          </div>
+      <div class="window small" role="dialog" aria-modal="true" aria-labelledby="folder-create-modal-title">
+        <div class="window-header">
+          <h1 class="window-title" id="folder-create-modal-title">{{ translations["create_folder_html"] }}</h1>
           <button
-            class="file-action-button modal-close-button"
+            class="view-button"
+            title="{{ translations["close_button_html"] }}"
+            aria-label="{{ translations["close_button_html"] }}"
             data-close-modal
-          ></button>
+          >
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
-        <div
-          class="error"
-          style="display: none; margin-bottom: 20px"
-          id="folder-create-error"
-        ></div>
-        <input class="rename-modal-input" id="folder-create-input" />
-        <button class="modal-save-button" id="folder-create-save">
-          {{ translations["ok_button_html"] }}
-        </button>
+        <input class="input" id="folder-create-input" aria-describedby="folder-create-error" autocomplete="off" />
+        <div class="error" id="folder-create-error" role="alert" style="display: none"></div>
+        <div class="window-buttons">
+          <button class="button" data-close-modal>{{ translations["cancel_button_html"] }}</button>
+          <button class="button primary" id="folder-create-save">{{ translations["create_label"] }}</button>
+        </div>
       </div>
     </div>
 
     <div class="modal-background" id="file-create-modal">
-      <div class="rename-modal">
-        <div class="modal-header">
-          <div class="modal-title">
-            {{ translations["create_file_html"] }}
-          </div>
+      <div class="window small" role="dialog" aria-modal="true" aria-labelledby="file-create-modal-title">
+        <div class="window-header">
+          <h1 class="window-title" id="file-create-modal-title">{{ translations["create_file_html"] }}</h1>
           <button
-            class="file-action-button modal-close-button"
+            class="view-button"
+            title="{{ translations["close_button_html"] }}"
+            aria-label="{{ translations["close_button_html"] }}"
             data-close-modal
-          ></button>
+          >
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
-        <div
-          class="error"
-          style="display: none; margin-bottom: 20px"
-          id="file-create-error"
-        ></div>
-        <input class="rename-modal-input" id="file-create-input" />
-        <button class="modal-save-button" id="file-create-save">
-          {{ translations["ok_button_html"] }}
-        </button>
+        <input class="input" id="file-create-input" aria-describedby="file-create-error" autocomplete="off" />
+        <div class="error" id="file-create-error" role="alert" style="display: none"></div>
+        <div class="window-buttons">
+          <button class="button" data-close-modal>{{ translations["cancel_button_html"] }}</button>
+          <button class="button primary" id="file-create-save">{{ translations["create_label"] }}</button>
+        </div>
       </div>
     </div>
 
     <div class="modal-background" id="move-modal">
-      <div class="rename-modal">
-        <div class="modal-header">
-          <div class="modal-title" id="move-title"></div>
+      <div class="window medium" role="dialog" aria-modal="true" aria-labelledby="move-title">
+        <div class="window-header">
+          <h1 class="window-title" id="move-title"></h1>
           <button
-            class="file-action-button modal-close-button"
+            class="view-button"
+            title="{{ translations["close_button_html"] }}"
+            aria-label="{{ translations["close_button_html"] }}"
             data-close-modal
-          ></button>
+          >
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
         <div id="move-pathbar"></div>
-        <div class="files modal-upload scrollable" id="move-folders"></div>
-        <button class="modal-save-button" id="move-save">{{ translations["move_here_html"] }}</button>
-        <button class="modal-save-button" data-close-modal>
-          {{ translations["cancel_button_html"] }}
-        </button>
+        <div class="names scrollable" id="move-folders"></div>
+        <div class="window-buttons">
+          <button class="button" data-close-modal>{{ translations["cancel_button_html"] }}</button>
+          <button class="button primary" id="move-save">{{ translations["move_here_html"] }}</button>
+        </div>
       </div>
     </div>
 
     <div class="modal-background" id="links-modal">
-      <div class="rename-modal">
-        <div class="modal-header">
-          <div class="modal-title">{{ translations["public_links"] }}</div>
+      <div class="window medium" role="dialog" aria-modal="true" aria-labelledby="links-modal-title">
+        <div class="window-header">
+          <h1 class="window-title" id="links-modal-title">{{ translations["public_links"] }}</h1>
           <button
-            class="file-action-button modal-close-button"
+            class="view-button"
+            title="{{ translations["close_button_html"] }}"
+            aria-label="{{ translations["close_button_html"] }}"
             data-close-modal
-          ></button>
+          >
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
-        <p class="links-help">{{ translations["public_links_help"] }}</p>
-        <div class="files modal-upload scrollable" id="links-list" tabindex="-1"></div>
+        <p class="help">{{ translations["public_links_help"] }}</p>
+        <div class="names scrollable" id="links-list" tabindex="-1"></div>
       </div>
     </div>
 
     <div class="modal-background" id="shortcuts-modal">
-      <div class="rename-modal">
-        <div class="modal-header">
-          <div class="modal-title">{{ translations["shortcuts_title"] }}</div>
+      <div class="window large" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title">
+        <div class="window-header">
+          <h1 class="window-title" id="shortcuts-modal-title">{{ translations["shortcuts_title"] }}</h1>
           <button
-            class="file-action-button modal-close-button"
+            class="view-button"
+            title="{{ translations["close_button_html"] }}"
+            aria-label="{{ translations["close_button_html"] }}"
             data-close-modal
-          ></button>
+          >
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
         <div class="scrollable" id="shortcuts-list" tabindex="-1"></div>
       </div>

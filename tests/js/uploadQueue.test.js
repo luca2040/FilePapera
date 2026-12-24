@@ -140,7 +140,7 @@ describe("check of the selected files", () => {
 
     expect(statuses()).toEqual(["blocked"]);
     expect(list()[0].row.retryButton.hidden).toBe(true);
-    expect(["replace", "retry", "cancel"].map(button).some(isVisible)).toBe(false);
+    expect(["replace", "retry"].map(button).some(isVisible)).toBe(false);
     expect(server.to("/upload/file")).toEqual([]);
   });
 
@@ -258,7 +258,7 @@ describe("drag and drop", () => {
 });
 
 describe("cancel and retry", () => {
-  it("cancels everything that is pending, and nothing else", async () => {
+  it("cancel all leaves only what is already uploaded", async () => {
     const paused = pausedAnswer();
     const server = mockServer({
       "/upload/available-files": ({ data }) => ({
@@ -273,11 +273,11 @@ describe("cancel and retry", () => {
     const run = select(["a", "b", "c", "existing"].map((name) => makeFile(name)));
     await waitForStatuses(["done", "uploading", "queued", "exists"]);
     button("cancel").click();
-    expect(statuses()).toEqual(["done", "cancelled", "cancelled", "exists"]);
+    expect(statuses()).toEqual(["done"]);
     await run;
 
     // The state must stay the same after the aborted upload ends
-    expect(statuses()).toEqual(["done", "cancelled", "cancelled", "exists"]);
+    expect(statuses()).toEqual(["done"]);
     expect(server.to("/upload/file")[1].xhr.aborted).toBe(true);
     expect(uploadedNames(server)).toEqual(["a", "b"]);
     expect(isVisible(button("cancel"))).toBe(false);
@@ -388,21 +388,21 @@ describe("list rows", () => {
     const run = select([makeFile("a")]);
     await waitForStatuses(["hashing"]);
     const { progressBar, statusText } = list()[0].row;
-    expect(progressBar.style.transform).toBe("scaleX(0.5)");
+    expect(progressBar.style.transform).toBe("translateX(-50%)");
     expect(statusText.textContent).toBe("Checking 50%");
 
     hash.release();
     await waitForStatuses(["uploading"]);
-    expect(progressBar.style.transform).toBe("scaleX(0)");
+    expect(progressBar.style.transform).toBe("translateX(-100%)");
 
     await vi.waitFor(() => expect(server.to("/upload/file")).toHaveLength(1));
     server.to("/upload/file")[0].progress(25);
-    expect(progressBar.style.transform).toBe("scaleX(0.25)");
+    expect(progressBar.style.transform).toBe("translateX(-75%)");
     expect(statusText.textContent).toBe("Uploading 25%");
 
     paused.release();
     await run;
-    expect(progressBar.style.transform).toBe("scaleX(1)");
+    expect(progressBar.style.transform).toBe("translateX(0%)");
     expect(statusText.textContent).toBe("Uploaded");
   });
 });

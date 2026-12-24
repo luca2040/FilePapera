@@ -1,0 +1,502 @@
+/* The upload window, and the pill that replaces it while it's closed */
+
+.upload-window {
+  max-width: 620px;
+}
+
+/* WHERE TO DROP */
+
+.drop-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 34px 16px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.2);
+  border-radius: 13px;
+  color: var(--text-soft);
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.drop-area > i {
+  font-size: 30px;
+  color: var(--green);
+  transition: transform 0.25s var(--ease);
+}
+
+.drop-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.drop-area.dragged-over {
+  border-color: var(--purple);
+  background-color: var(--purple-soft);
+}
+
+.drop-area.dragged-over > i {
+  transform: translateY(-5px);
+}
+
+/* With something in the list it only takes a line */
+.upload-window:has(.upload-list > *) .drop-area {
+  flex-direction: row;
+  padding: 8px 8px 8px 14px;
+}
+
+.upload-window:has(.upload-list > *) .drop-area > i {
+  font-size: 16px;
+}
+
+.upload-window:has(.upload-list > *) .drop-help {
+  flex: 1;
+}
+
+/* In a narrow window there is no space for the text too */
+@media (max-width: 560px) {
+  .upload-window:has(.upload-list > *) .drop-help {
+    display: none;
+  }
+
+  .upload-window:has(.upload-list > *) .drop-buttons {
+    flex: 1;
+    justify-content: flex-end;
+  }
+}
+
+@media (hover: none) {
+  .drop-area {
+    padding: 0;
+    border: none;
+  }
+
+  .drop-area > i,
+  .drop-help {
+    display: none;
+  }
+
+  .drop-buttons {
+    width: 100%;
+  }
+
+  .drop-buttons .button {
+    flex: 1;
+  }
+
+  .upload-window:has(.upload-list > *) .drop-area {
+    padding: 0;
+  }
+}
+
+/* TOTAL */
+
+.upload-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.upload-summary-title {
+  flex: 1;
+  min-height: 30px;
+  align-content: center;
+  font-weight: 650;
+}
+
+.upload-summary-details {
+  order: 1;
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+
+.upload-summary :is(.upload-summary-title, .upload-summary-details) {
+  font-variant-numeric: tabular-nums;
+}
+
+.to-check {
+  color: var(--yellow);
+}
+
+.upload-summary-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.upload-summary .button {
+  height: 30px;
+  padding: 0 11px;
+}
+
+.upload-total {
+  order: 2;
+  flex-basis: 100%;
+  margin-top: 4px;
+  height: 6px;
+  border-radius: 3px;
+  background-color: var(--raised);
+  overflow: hidden;
+}
+
+.no-total .upload-total {
+  display: none;
+}
+
+.upload-total div {
+  position: relative;
+  height: 100%;
+  background: linear-gradient(90deg, var(--purple), var(--green));
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.3s linear;
+}
+
+/* LIST. First the file that is being uploaded, then the ones that need the user, then the
+   ones that are waiting. The finished ones are at the end */
+
+.upload-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(340px, 45dvh);
+  margin: 0 -8px;
+  padding: 0 8px;
+  overflow-y: auto;
+}
+
+.upload-list:empty {
+  display: none;
+}
+
+.sync-question {
+  order: -1;
+}
+
+.upload-row {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  order: 2;
+  min-height: 36px;
+  padding: 0 2px 0 8px;
+  overflow: hidden;
+  border-radius: 9px;
+  transition: background-color 0.3s;
+}
+
+.upload-row:is([data-status="hashing"], [data-status="uploading"], [data-status="merging"]) {
+  order: 0;
+  background-color: rgba(0, 0, 0, 0.25);
+}
+
+.upload-row:is([data-status="exists"], [data-status="error"], [data-status="blocked"]) {
+  order: 1;
+}
+
+.upload-row[data-status="cancelled"] {
+  order: 3;
+}
+
+/* It stays where it was for a moment, see settleUpload() */
+.upload-row[data-status="done"] {
+  order: 0;
+}
+
+.upload-row.settled {
+  order: 4;
+}
+
+.upload-row.preparing {
+  order: -1;
+  color: var(--text-soft);
+}
+
+.upload-row > * {
+  position: relative;
+}
+
+/* The front of the progress glows, and becomes green when the file is being sent */
+.upload-row > .upload-row-progress {
+  --color: var(--green);
+  position: absolute;
+  inset: 0;
+  border-right: 2px solid var(--color);
+  background: linear-gradient(90deg, transparent, var(--color));
+  box-shadow: 0 0 14px var(--color);
+  opacity: 0;
+  transform: translateX(-100%);
+  transition: transform 0.25s linear, opacity 0.5s;
+}
+
+.upload-row > .upload-row-progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--sunken);
+  opacity: 0.62;
+}
+
+.upload-row:is([data-status="hashing"], [data-status="uploading"], [data-status="merging"])
+  > .upload-row-progress {
+  opacity: 1;
+}
+
+.upload-row[data-status="hashing"] > .upload-row-progress {
+  --color: var(--purple);
+}
+
+.upload-row[data-status="merging"] > .upload-row-progress {
+  animation: merging 1s ease-in-out infinite alternate;
+}
+
+@keyframes merging {
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* The icon of the file becomes a check */
+.upload-row-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+}
+
+.upload-row-icon i,
+.upload-row-icon::after {
+  grid-area: 1 / 1;
+  transition: transform 0.3s var(--ease), opacity 0.2s;
+}
+
+.upload-row-icon::after {
+  content: "\f00c";
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background-color: var(--green);
+  color: #10230a;
+  font-family: "Font Awesome 6 Free";
+  font-size: 10px;
+  font-weight: 900;
+  opacity: 0;
+  transform: scale(0.3) rotate(-60deg);
+}
+
+.upload-row[data-status="done"] .upload-row-icon i {
+  opacity: 0;
+  transform: scale(0.3);
+}
+
+.upload-row[data-status="done"] .upload-row-icon::after {
+  opacity: 1;
+  transform: none;
+}
+
+/* The end of the name is always visible, because it's what changes in a folder */
+.upload-row-name {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.upload-row-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.upload-row-name .upload-row-folder {
+  flex-shrink: 1000;
+  color: var(--text-faint);
+  white-space: pre;
+}
+
+.upload-row-status {
+  flex: none;
+  max-width: 50%;
+  margin-right: 6px;
+  font-size: 12.5px;
+  text-align: right;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.upload-row > .view-button {
+  width: 30px;
+  height: 30px;
+  margin-left: -6px;
+}
+
+.upload-row:is([data-status="queued"], [data-status="cancelled"], .settled) .upload-row-name {
+  color: var(--text-soft);
+}
+
+.upload-row:is([data-status="exists"], [data-status="cancelled"]) .upload-row-status {
+  color: var(--yellow);
+}
+
+.upload-row:is([data-status="error"], [data-status="blocked"]) .upload-row-status {
+  color: var(--red);
+}
+
+.upload-row[data-status="blocked"] .upload-row-name {
+  white-space: normal;
+}
+
+/* The question about a dropped folder */
+
+.sync-question {
+  flex: none;
+  margin-bottom: 8px;
+  padding: 14px;
+  border-radius: 11px;
+  background-color: rgba(0, 0, 0, 0.25);
+}
+
+/* The buttons should be visible without scrolling */
+.upload-list:has(> .sync-question) {
+  max-height: max(300px, min(480px, 60dvh));
+}
+
+.sync-question p {
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+
+.sync-question-title {
+  margin-bottom: 4px;
+  font-weight: 650;
+}
+
+.sync-missing {
+  max-height: 120px;
+  margin-bottom: 12px;
+  padding: 4px 12px;
+  overflow-y: auto;
+  border-radius: 9px;
+  background-color: var(--red-soft);
+  font-size: 13px;
+}
+
+.sync-missing div {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.sync-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* PILL */
+
+#upload-pill {
+  --color: var(--green);
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px 6px 6px;
+  border: none;
+  border-radius: 24px;
+  background-color: var(--glass-dense);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  animation: rise 0.25s var(--ease);
+}
+
+#upload-pill[data-state="warning"] {
+  --color: var(--yellow);
+}
+
+@property --progress {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.upload-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  transition: --progress 0.3s linear;
+}
+
+.upload-ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--color) calc(var(--progress) * 1turn), var(--raised) 0);
+  mask: radial-gradient(closest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
+}
+
+.upload-ring i {
+  font-size: 13px;
+  color: var(--color);
+}
+
+#upload-pill[data-state="running"] i {
+  animation: sending 1.3s ease-in-out infinite;
+}
+
+@keyframes sending {
+  0%,
+  100% {
+    transform: translateY(2px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@media (max-width: 768px) {
+  #upload-pill {
+    right: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .main:has(#selection-bar:not([hidden])) #upload-pill {
+    bottom: calc(78px + env(safe-area-inset-bottom));
+  }
+
+  .upload-row {
+    min-height: 46px;
+  }
+
+  .window .upload-row > .view-button {
+    width: 40px;
+    height: 42px;
+  }
+}
+
+@media (max-width: 1200px) and (min-width: 769px) {
+  /* The bar with the selection would be under it */
+  .main:has(#selection-bar:not([hidden])) #upload-pill {
+    bottom: 76px;
+  }
+}

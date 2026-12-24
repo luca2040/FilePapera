@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.utils.filenames import decode_name, encode_name
+from app.utils.shared_state import SharedState, read_json
 from app.utils.Translations import Translations
 
 
@@ -84,3 +85,27 @@ def test_minify_js_keeps_spaces_in_strings():
     out = io.StringIO()
     minify_js(io.StringIO("const a = `${b} ${c} %`;  // comment\n"), out)
     assert out.getvalue().strip() == "const a=`${b} ${c} %`;"
+
+
+# ---------------------------------------------------------------------------
+# Files shared between the processes
+# ---------------------------------------------------------------------------
+
+
+def test_read_json_waits_for_a_file_being_replaced(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    # It comes back while waiting, like on the folders shared by Docker on a Mac
+    monkeypatch.setattr("time.sleep", lambda _: path.write_text('{"a": 1}'))
+    assert read_json(path) == {"a": 1}
+
+
+def test_missing_shared_state_is_empty(tmp_path):
+    path = tmp_path / "state.json"
+    with pytest.raises(FileNotFoundError):
+        read_json(path)
+
+    state = SharedState(path)
+    assert state.read() == {}
+    with state.update() as data:
+        data["a"] = 1
+    assert state.read() == {"a": 1}
