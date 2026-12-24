@@ -27,6 +27,8 @@ services:
     environment:
       - ENV=test
       - APP_DIR=/app
+      # The user of the image has no home, and pip needs one
+      - HOME=/tmp
     volumes:
       # Write access so Flask-Assets can build/cache the gen bundles when a
       # template is rendered during the tests.
@@ -34,7 +36,7 @@ services:
       - ../tests:/app/tests:ro
     working_dir: /app
     command: >
-      sh -c "pip install -q -r requirements-dev.txt && pytest tests/backend -q"
+      sh -c "pip install -q -r requirements-dev.txt && python -m pytest tests/backend -q"
 
   # Dont need nginx for development
   # nginx:

@@ -1,4 +1,3 @@
-import hashlib
 import os
 import shutil
 import sys
@@ -6,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from werkzeug.security import generate_password_hash
 
 
 def _app_dir() -> str:
@@ -27,7 +27,8 @@ UPLOAD_DIR = tempfile.mkdtemp(prefix="filepapera-tests-")
 os.environ["TESTING"] = "1"
 os.environ["FLASK_SECRET_KEY"] = "test-secret-key"
 os.environ["USERNAME"] = "admin"
-os.environ["PASSWORD_HASH"] = hashlib.sha512(b"password").hexdigest()
+# Much faster than the default, because almost every test logs in
+os.environ["PASSWORD_HASH"] = generate_password_hash("password", method="scrypt:1024:8:1")
 os.environ["DEFAULT_LANG"] = "en"
 os.environ["MAX_STORAGE"] = str(10 * 1024 * 1024)
 os.environ["UPLOAD_FOLDER"] = UPLOAD_DIR

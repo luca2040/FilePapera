@@ -18,7 +18,7 @@ docker compose up --build
 # Backend tests (pytest, inside the server image)
 docker compose run --rm test
 # Single backend test
-docker compose run --rm test sh -c "pip install -q -r requirements-dev.txt && pytest tests/backend/test_api.py::test_upload_file -q"
+docker compose run --rm test sh -c "pip install -q -r requirements-dev.txt && python -m pytest tests/backend/test_api.py::test_upload_file -q"
 
 # Frontend tests (vitest + jsdom)
 npm install
@@ -29,7 +29,7 @@ npm run test:watch
 
 There is no linter or formatter. CI (`.github/workflows/`) runs both suites on PRs (`test.yml`). Every push to `main` runs them again and, if they pass, publishes `ghcr.io/luca2040/filepapera:latest` (`docker-image.yml`).
 
-The container runs uWSGI behind nginx, unless `ENV=development`, which runs the Flask debug server (`entrypoint.sh`).
+The container runs uWSGI behind nginx, unless `ENV=development`, which runs the Flask debug server (`entrypoint.sh`). It runs as the user `filepapera` (id 1000), which can write only in the uploads folder and in `static/gen`: the mounted uploads folder has to belong to that id. `_check_config()` stops the server with a message if the folder isn't writable or the password hash isn't valid.
 
 ## Backend (`server/flask`)
 
@@ -43,7 +43,7 @@ The container runs uWSGI behind nginx, unless `ENV=development`, which runs the 
 
 **Errors.** API code raises `ApiError(message, status, type)`; the handlers in `api.py` turn it, and any other exception (logged, answered with a generic 500), into `{"error": ...}`. Don't catch exceptions in the routes. `type` is a number used by the UI to choose the message.
 
-**Auth.** One user from env vars, with an unsalted SHA-512 password hash and a Flask session. Every route of the API blueprint requires the login automatically (`before_request`); pages use `@login_required`. The session cookie is `SameSite=Lax`, which still allows GET from other sites, so a GET route must never change anything.
+**Auth.** One user from env vars, with a salted scrypt hash made by `hash_password.py` (Werkzeug format, single-quoted in `.env` because Compose would expand its `$`) and a Flask session. Every route of the API blueprint requires the login automatically (`before_request`); pages use `@login_required`. The session cookie is `SameSite=Lax`, which still allows GET from other sites, so a GET route must never change anything.
 
 **Routing.** API routes have no prefix (`/list`, `/download`, `POST /reformat` for both rename and move, ...). Unknown URLs redirect to `/index?notfound=true` instead of returning a 404.
 
