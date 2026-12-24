@@ -82,6 +82,23 @@ def list_folder(
     return elements
 
 
+def find_missing_elements(
+    path: str, files: set[str], folders: set[str]
+) -> Iterator[tuple[str, bool]]:
+    """Compares a folder on the server with another one, given as the places on disk where
+    its files and folders would be. Gives the path of what only the server has, and if it's
+    a file. The content of a missing folder is not listed."""
+    for name, entry, _ in list_folder(get_disk_path(path)):
+        entry_path = f"{path}/{name}"
+        if entry.is_file():
+            if entry.path not in files:
+                yield entry_path, True
+        elif entry.path in folders:
+            yield from find_missing_elements(entry_path, files, folders)
+        else:
+            yield entry_path, False
+
+
 def get_storage_size() -> tuple[int, int]:
     """
     Returns:

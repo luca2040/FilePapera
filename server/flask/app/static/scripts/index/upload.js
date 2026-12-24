@@ -14,6 +14,13 @@ const UPLOAD_STATUS = Object.freeze({
   CANCELLED: "cancelled",
 });
 
+// What to do with a dropped folder, if the one on the server has something else inside
+const UPLOAD_CHOICE = Object.freeze({
+  UPLOAD: "upload", // Like any other file: the ones already there are replaced one by one
+  SYNC: "sync", // The folder on the server becomes the same
+  CANCEL: "cancel",
+});
+
 const PENDING_STATUSES = [
   UPLOAD_STATUS.QUEUED,
   UPLOAD_STATUS.HASHING,
@@ -36,6 +43,10 @@ let currentFileID = 1;
 
 // True while the upload queue is being drained, to avoid concurrent runs
 let isProcessing = false;
+
+// The folders that have to become the same as the ones of the user. What is only on the server
+// is deleted when all of their files are uploaded: {items, missingPaths}
+let pendingSyncs = [];
 
 // Ids of the chunked uploads that are open on the server, to cancel them if the page is closed
 const activeChunkedUploads = new Set();
@@ -131,20 +142,42 @@ async function processUploadQueue() {
   isProcessing = true;
 
   try {
-    while (getNextReadyFile()) {
-      let uploadedAny = false;
+    while (getNextReadyFile() || pendingSyncs.some(isReadyToFinish)) {
+      let hasChanged = false;
       let item;
 
       while ((item = getNextReadyFile())) {
         await uploadItem(item);
-        if (item.status === UPLOAD_STATUS.DONE) uploadedAny = true;
+        if (item.status === UPLOAD_STATUS.DONE) hasChanged = true;
+      }
+
+      for (const sync of pendingSyncs.filter(isReadyToFinish)) {
+        await finishSync(sync);
+        hasChanged = true;
       }
 
       // More files may become ready during this, so check the queue again after it
-      if (uploadedAny) await reloadFilesRequest();
+      if (hasChanged) await reloadFilesRequest();
     }
   } finally {
     isProcessing = false;
+  }
+}
+
+// If a file could not be uploaded nothing is deleted, unless it works with another try
+function isReadyToFinish({ items }) {
+  return items.every((item) => item.status === UPLOAD_STATUS.DONE);
+}
+
+async function finishSync(sync) {
+  pendingSyncs = pendingSyncs.filter((other) => other !== sync);
+  if (sync.missingPaths.length === 0) return;
+
+  try {
+    const { failed } = await deletePaths(sync.missingPaths);
+    showFailure(failed);
+  } catch (error) {
+    showError(error);
   }
 }
 
@@ -318,9 +351,10 @@ function cancelOnServer(uploadId) {
 ////////////////////////////////////////
 // Adding files
 
-// Adds the files selected by the user to the list, and starts uploading them
-async function onFileSelect(basePath, files) {
-  if (files.length === 0) return;
+// Adds the files selected by the user to the list, and starts uploading them.
+// missingPaths: only to sync folders, what to delete from the server at the end
+async function onFileSelect(basePath, files, missingPaths = null) {
+  if (files.length === 0 && !missingPaths) return;
 
   const BATCH_SIZE = 50;
   const preparingRow = showPreparingRow();
@@ -334,7 +368,18 @@ async function onFileSelect(basePath, files) {
       if (items.length % BATCH_SIZE === 0) await sleep(0);
     }
 
+    // Before the check, which returns only an error if there is not enough space: then these
+    // are never uploaded, and nothing is deleted
+    const folderItems = items.filter(isInFolder);
     items = await checkAvailability(items);
+
+    if (missingPaths) {
+      // The user already chose to replace what is in the folders
+      folderItems
+        .filter((item) => item.status === UPLOAD_STATUS.EXISTS)
+        .forEach((item) => setUploadStatus(item, UPLOAD_STATUS.QUEUED));
+      pendingSyncs.push({ items: folderItems, missingPaths });
+    }
   } catch (error) {
     console.error(error);
     // Without the check existing files could be overwritten, so don't upload anything
@@ -345,6 +390,10 @@ async function onFileSelect(basePath, files) {
 
   addToUploadList(items);
   await processUploadQueue();
+}
+
+function isInFolder(item) {
+  return item.relativePath.includes("/");
 }
 
 // Asks the server which files are already there and if there is enough space.
@@ -374,13 +423,16 @@ async function checkAvailability(items) {
 }
 
 // Returns all the files of a dropped file or folder, also from its subfolders.
-// The browser doesn't set webkitRelativePath on them, so their path is saved in droppedPath
-async function readDroppedEntry(entry) {
+// The browser doesn't set webkitRelativePath on them, so their path is saved in droppedPath.
+// folders: list where the paths of the folders are added
+async function readDroppedEntry(entry, folders) {
+  const path = entry.fullPath.replace(/^\/+/, "");
   if (entry.isFile) {
     const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
-    file.droppedPath = entry.fullPath.replace(/^\/+/, "");
+    file.droppedPath = path;
     return [file];
   }
+  folders.push(path);
 
   // Some browsers return at most 100 elements at a time, so read until there is nothing left
   const reader = entry.createReader();
@@ -391,7 +443,9 @@ async function readDroppedEntry(entry) {
     children.push(...batch);
   } while (batch.length > 0);
 
-  return (await Promise.all(children.map(readDroppedEntry))).flat();
+  return (
+    await Promise.all(children.map((child) => readDroppedEntry(child, folders)))
+  ).flat();
 }
 
 // Uploads the files and folders dropped by the user to the given path
@@ -403,16 +457,38 @@ async function uploadFilesFromDragEvent(event, filepath) {
 
   openUploadWindow(filepath);
 
+  const folders = [];
   let files;
   try {
-    files = (await Promise.all(entries.map(readDroppedEntry))).flat();
+    files = (
+      await Promise.all(entries.map((entry) => readDroppedEntry(entry, folders)))
+    ).flat();
   } catch (error) {
     console.error(error);
     addToUploadList([createBlockedItem(TRANSLATIONS.error_reading_file)]);
     return;
   }
 
-  await onFileSelect(filepath, files);
+  if (folders.length === 0) return onFileSelect(filepath, files);
+
+  let comparison;
+  try {
+    const paths = files.map((file) => file.droppedPath);
+    comparison = await compareFolders(filepath, folders, paths);
+  } catch (error) {
+    console.error(error);
+    addToUploadList([createBlockedItem(TRANSLATIONS.error_preparing_file_upload)]);
+    return;
+  }
+
+  // Without anything to delete, a sync would be the same as an upload
+  const { existing, missing } = comparison;
+  const choice =
+    missing.length > 0 ? await askHowToUpload(existing, missing) : UPLOAD_CHOICE.UPLOAD;
+  if (choice === UPLOAD_CHOICE.CANCEL) return;
+
+  const isSync = choice === UPLOAD_CHOICE.SYNC;
+  await onFileSelect(filepath, files, isSync ? missing.map(({ path }) => path) : null);
 }
 
 ////////////////////////////////////////

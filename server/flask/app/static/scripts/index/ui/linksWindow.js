@@ -2,16 +2,23 @@
 
 const COPIED_MESSAGE_MS = 2000;
 
-async function createPublicLink({ path }) {
-  try {
-    const { token } = await createLink(path);
-    await openLinksWindow(token);
-  } catch (error) {
-    showError(error);
-  }
+function createPublicLink({ path, name }) {
+  const create = async () => {
+    try {
+      const { token } = await createLink(path);
+      await openLinksWindow(token);
+    } catch (error) {
+      showError(error);
+    }
+  };
+  openNamesModal(TRANSLATIONS.create_link_label, [name], create, {
+    help: TRANSLATIONS.create_link_help,
+    isDangerous: false,
+    opensWindow: true,
+  });
 }
 
-// newToken: the link that was just created, to highlight it
+// newToken: the link that was just created, ready to be copied
 async function openLinksWindow(newToken = null) {
   let links;
   try {
@@ -23,11 +30,12 @@ async function openLinksWindow(newToken = null) {
 
   const list = document.getElementById("links-list");
   list.scrollTop = 0;
-  list.replaceChildren(...links.map((link) => createLinkRow(link, link.token === newToken)));
+  list.replaceChildren(...links.map(createLinkRow));
   updateNoLinksMessage();
 
   openModal("links-modal");
-  (list.querySelector(".link-new .link-copy") ?? list).focus();
+  const newRow = list.children[links.findIndex(({ token }) => token === newToken)];
+  (newRow?.querySelector(".link-copy") ?? list).focus();
 }
 
 function updateNoLinksMessage() {
@@ -36,7 +44,7 @@ function updateNoLinksMessage() {
   list.append(createElement("div", "move-empty", TRANSLATIONS.no_links));
 }
 
-function createLinkRow({ token, path, file, creation_date, downloading }, isNew) {
+function createLinkRow({ token, path, file, creation_date, downloading }) {
   const url = createElement("input", "rename-modal-input link-url");
   url.readOnly = true;
   url.value = `${window.location.origin}/share/${token}`;
@@ -55,7 +63,7 @@ function createLinkRow({ token, path, file, creation_date, downloading }, isNew)
 
   const row = createElement(
     "div",
-    `link-row ${isNew ? "link-new" : ""}`,
+    "link-row",
     createElement(
       "div",
       "link-info",

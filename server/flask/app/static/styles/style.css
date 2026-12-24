@@ -693,6 +693,61 @@ div[selected] {
   outline-offset: -2px;
 }
 
+/* The question about a dropped folder, in the upload list */
+
+.sync-question {
+  flex: none;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+/* The buttons should be visible without scrolling */
+.files.modal-upload:has(> .sync-question) {
+  max-height: max(300px, min(480px, 60dvh));
+}
+
+.sync-question:last-child {
+  border-bottom: none;
+}
+
+.sync-question p {
+  margin: 10px 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--light-text);
+}
+
+.sync-question-title {
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+.sync-missing {
+  max-height: 120px;
+  overflow-y: auto;
+  margin-bottom: 14px;
+  padding: 4px 12px;
+  border-radius: 5px;
+  background-color: var(--red-color-transparent-bg);
+  font-size: 14px;
+}
+
+.sync-missing div {
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+
+.sync-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sync-buttons .modal-save-button {
+  margin: 0;
+  padding: 8px 16px;
+}
+
 /* MOVE WINDOW */
 
 #move-folders {
@@ -754,10 +809,6 @@ div[selected] {
 
 .link-row:last-child {
   border-bottom: none;
-}
-
-.link-new {
-  background-color: var(--accent-green-transparent);
 }
 
 .link-info,
@@ -1097,7 +1148,8 @@ span.sort-span.value {
 }
 
 /* Like in Finder. The icon has the color of the name */
-.hidden-file :is(.file-name, .file-size, .file-date) {
+.hidden-file :is(.file-name, .file-size, .file-date),
+.sync-missing .hidden-file {
   color: var(--hidden-files-color);
 }
 
@@ -1738,7 +1790,10 @@ span.sort-span.value {
 
 .modal-save-button.delete-ok {
   margin-right: 10px;
-  border: 2px solid var(--error-not-found);
+}
+
+.modal-save-button.dangerous {
+  border-color: var(--error-not-found);
 }
 
 /* RESPONSIVE SIDEBAR AND THINGS */

@@ -39,6 +39,26 @@ export function makeFile(name, { size = 1, folder } = {}) {
 export const makeBigFile = (name, options) =>
   makeFile(name, { size: 12 * MB, ...options });
 
+export const fileEntry = (path) => ({
+  isFile: true,
+  fullPath: path,
+  file: (resolve) => resolve(makeFile(path)),
+});
+/** Like in the browser, it gives its content a few elements at a time */
+export const folderEntry = (path, children) => ({
+  isDirectory: true,
+  fullPath: path,
+  createReader: () => {
+    const left = [...children];
+    return { readEntries: (resolve) => resolve(left.splice(0, 100)) };
+  },
+});
+/** Drops files and folders of the computer on the given folder of the server */
+export const drop = (entries, path = "/") => {
+  const items = entries.map((entry) => ({ webkitGetAsEntry: () => entry }));
+  return getGlobal("uploadFilesFromDragEvent")({ dataTransfer: { items } }, path);
+};
+
 export const list = () => getGlobal("filesToProcessList");
 export const statuses = () => list().map((item) => item.status);
 export const button = (id) => document.getElementById(`main-${id}-button`);
@@ -69,6 +89,7 @@ export function mockServer(handlers = {}) {
         total_chunks: Math.ceil(data.total_size / (5 * MB)),
       },
     }),
+    "/upload/compare-folders": () => ({ body: { existing: [], missing: [] } }),
     "/upload/status": () => ({ body: { status: "completed" } }),
     "/move": () => ({ body: { failed: [] } }),
     "/delete": () => ({ body: { failed: [] } }),

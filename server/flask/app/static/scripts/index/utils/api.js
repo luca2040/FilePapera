@@ -80,6 +80,14 @@ function getAvailableFiles(query) {
   return postJSON("/upload/available-files", query);
 }
 
+// Compares the folders that are going to be uploaded to a path with the ones already there.
+// folders, files: the paths of all of them, relative to that path
+// Returns {existing: [names], missing: [{path, file: boolean, hidden: boolean}]}, where
+// missing is what is on the server but not in the new folders
+function compareFolders(path, folders, files) {
+  return postJSON("/upload/compare-folders", { path, folders, files });
+}
+
 ////////////////////////////////////////
 // Generic requests. They throw a RequestError if something goes wrong
 

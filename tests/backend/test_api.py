@@ -282,6 +282,98 @@ def test_available_files_reports_storage_error(auth_client):
     assert data["storageError"] is True
 
 
+def test_available_files_does_not_count_what_is_replaced(auth_client):
+    _upload(auth_client, "a", b"x" * 100)
+    query = {"data": [{"id": 1, "filepath": "/a"}], "size": MAX_STORAGE}
+    response = auth_client.post("/upload/available-files", json=query)
+    assert response.get_json()["storageError"] is False
+    response = auth_client.post(
+        "/upload/available-files", json={**query, "size": MAX_STORAGE + 1}
+    )
+    assert response.get_json()["storageError"] is True
+
+
+# ---------------------------------------------------------------------------
+# /upload/compare-folders
+# ---------------------------------------------------------------------------
+
+
+def _compare(client, path, folders, files):
+    response = client.post(
+        "/upload/compare-folders", json={"path": path, "folders": folders, "files": files}
+    )
+    assert response.status_code == 200
+    data = response.get_json()
+    return data["existing"], [(item["path"], item["file"]) for item in data["missing"]]
+
+
+@pytest.mark.parametrize("base", ["/", "/base", "base/"])
+def test_compare_folders(auth_client, base):
+    prefix = "" if base == "/" else "/base"
+    for path in (
+        "dir/same", "dir/only here", "dir/sub/same", "dir/sub/b+%20è", "dir/old/x",
+        "dir/old/y/z", "dir/empty/x", "dir/became a folder", "dir/became a file/x",
+        "dirty/x", "outside",
+    ):
+        _upload(auth_client, f"{prefix}/{path}")
+
+    folders = ["dir", "dir/sub", "dir/empty", "dir/became a folder", "new", "outside"]
+    files = [
+        "dir/same", "dir/new", "dir/sub/same", "dir/became a folder/x",
+        "dir/became a file", "new/x",
+    ]
+    existing, missing = _compare(auth_client, base, folders, files)
+    assert existing == ["dir"]
+    assert missing == [
+        (f"{prefix}/dir/became a file", False),
+        (f"{prefix}/dir/became a folder", True),
+        (f"{prefix}/dir/empty/x", True),
+        (f"{prefix}/dir/old", False),
+        (f"{prefix}/dir/only here", True),
+        (f"{prefix}/dir/sub/b+%20è", True),
+    ]
+
+    # The answer can be used to delete them
+    response = auth_client.post("/delete", json={"paths": [path for path, _ in missing]})
+    assert response.get_json() == {"failed": []}
+    assert _compare(auth_client, base, folders, files) == (["dir"], [])
+
+
+def test_compare_never_lists_a_folder_with_files_to_keep(auth_client):
+    """Also if the page doesn't send it in the list of the folders"""
+    _upload(auth_client, "dir/sub/deep/a")
+    assert _compare(auth_client, "/", ["dir"], ["dir/sub/deep/a"]) == (["dir"], [])
+
+
+def test_compare_includes_the_hidden_files(auth_client):
+    for name in ("a", "._a", "b", "._b", ".DS_Store", ".env", ".kept"):
+        _upload(auth_client, f"dir/{name}", b"")
+
+    query = {"path": "/", "folders": ["dir"], "files": ["dir/a", "dir/.kept"]}
+    missing = auth_client.post("/upload/compare-folders", json=query).get_json()["missing"]
+    assert {item["path"]: item["hidden"] for item in missing} == {
+        "/dir/._a": True,
+        "/dir/._b": True,
+        "/dir/.DS_Store": True,
+        "/dir/.env": False,
+        "/dir/b": False,
+    }
+
+    paths = [item["path"] for item in missing]
+    response = auth_client.post("/delete", json={"paths": paths})
+    assert response.get_json() == {"failed": []}
+    files = auth_client.get("/list?path=/dir").get_json()["files"]
+    assert [file["name"] for file in files] == [".kept", "a"]
+
+
+@pytest.mark.parametrize("folders, files", [([".."], []), (["dir"], ["dir/../../x"])])
+def test_compare_invalid_paths(auth_client, folders, files):
+    response = auth_client.post(
+        "/upload/compare-folders", json={"path": "/", "folders": folders, "files": files}
+    )
+    assert response.status_code == 400
+
+
 # ---------------------------------------------------------------------------
 # /reformat
 # ---------------------------------------------------------------------------
