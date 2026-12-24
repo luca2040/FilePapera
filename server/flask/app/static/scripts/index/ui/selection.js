@@ -216,7 +216,8 @@ function makeSelectable(row, info, open) {
     startLongPress(row, event);
   };
   info.oncontextmenu = (event) => {
-    if (isTouchInput) event.preventDefault();
+    event.preventDefault();
+    if (!isTouchInput) openRowMenu(row, event);
   };
 }
 

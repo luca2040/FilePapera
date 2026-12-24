@@ -52,16 +52,16 @@ const SHORTCUT_GROUPS = [
       },
       {
         keys: ["u"],
-        label: "upload_file_html",
+        label: "upload_html",
         action: () => openUploadWindow(getPagePath()),
       },
       { keys: ["n"], label: "create_folder_html", action: openCreateFolderModal },
       { keys: ["t"], label: "create_file_html", action: openCreateFileModal },
-      { keys: ["s"], label: "shortcut_sort", action: () => clickElement("sort-button") },
+      { keys: ["s"], label: "shortcut_sort", action: sortByNextColumn },
       {
         keys: ["shift+s"],
         label: "shortcut_reverse",
-        action: () => clickElement("sort-order-button"),
+        action: reverseOrder,
       },
       {
         keys: ["h"],

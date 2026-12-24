@@ -75,6 +75,47 @@ function createElement(tag, className = "", ...children) {
   return element;
 }
 
+// Replaces the {names} in a translation with their values
+function fillText(text, values) {
+  return text.replace(/{(\w+)}/g, (_, name) => values[name]);
+}
+
+// Runs a function that changes the position of some elements, that then slide to the new one
+function animateMove(elements, change) {
+  const getTops = () => elements.map((element) => element.getBoundingClientRect().top);
+  const oldTops = getTops();
+  change();
+  if (isMotionReduced()) return;
+
+  const height = window.innerHeight;
+  const isVisible = (top) => top > -100 && top < height;
+  getTops().forEach((top, index) => {
+    const oldTop = oldTops[index];
+    if (oldTop === top || (!isVisible(top) && !isVisible(oldTop))) return;
+
+    const distance = Math.max(-height, Math.min(height, oldTop - top));
+    elements[index].animate?.(
+      [{ transform: `translateY(${distance}px)` }, { transform: "none" }],
+      { duration: 260, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }
+    );
+  });
+}
+
+const TOAST_MS = 8000;
+
+// A message above everything, that disappears after some time or with a click
+function showToast(message) {
+  const toast = createElement(
+    "button",
+    "toast",
+    createElement("i", "fa fa-circle-exclamation"),
+    message
+  );
+  toast.onclick = () => toast.remove();
+  document.getElementById("toasts").append(toast);
+  setTimeout(() => toast.remove(), TOAST_MS);
+}
+
 // For the requests that change many files, and continue if one of them fails
 function showFailure(failed) {
   if (failed.length === 0) return;
@@ -94,5 +135,5 @@ function showError(error) {
   // Leaving the page interrupts its requests, and that is not an error to show. If the
   // user is really leaving, the page is gone before the end of the delay
   const delay = error.status === 0 ? 1000 : 0;
-  setTimeout(() => alert(`${TRANSLATIONS.problem_occurred} ${error.message}`), delay);
+  setTimeout(() => showToast(`${TRANSLATIONS.problem_occurred} ${error.message}`), delay);
 }

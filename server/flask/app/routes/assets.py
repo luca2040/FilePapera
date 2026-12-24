@@ -27,6 +27,10 @@ def register_assets(app):
     # Styles
     style_main_bundle = Bundle(
         "styles/style.css",
+        "styles/files.css",
+        "styles/windows.css",
+        "styles/uploads.css",
+        "styles/preview.css",
         filters="rcssmin",
         output="gen/style.min.css",
     )
@@ -43,11 +47,13 @@ def register_assets(app):
         "scripts/index/*.js",
         "scripts/index/ui/*.js",
         "scripts/index/utils/*.js",
+        "scripts/smoke/*.js",
         filters=minify_js,
         output="gen/main.min.js",
     )
 
     js_login_bundle = Bundle(
+        "scripts/smoke/*.js",
         "scripts/login/*.js",
         filters=minify_js,
         output="gen/login.min.js",

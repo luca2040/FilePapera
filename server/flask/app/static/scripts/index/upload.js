@@ -28,6 +28,11 @@ const PENDING_STATUSES = [
   UPLOAD_STATUS.MERGING,
 ];
 
+// Everything that is not on the server yet, also what waits for the user
+const UNFINISHED_STATUSES = Object.values(UPLOAD_STATUS).filter(
+  (status) => status !== UPLOAD_STATUS.DONE
+);
+
 const RETRYABLE_STATUSES = [UPLOAD_STATUS.ERROR, UPLOAD_STATUS.CANCELLED];
 
 const CHUNK_SIZE = 5 * 1024 * 1024; // The server response takes precedence
@@ -114,9 +119,16 @@ function addToUploadList(items) {
   displayUploadList();
 }
 
-function removeUpload(item) {
-  filesToProcessList = filesToProcessList.filter((other) => other !== item);
+function removeUploads(items) {
+  const removed = new Set(items);
+  filesToProcessList = filesToProcessList.filter((item) => !removed.has(item));
   displayUploadList();
+}
+
+// Empties the queue: what is being uploaded stops, and nothing waits for the user anymore
+function clearUploads(items) {
+  cancelUploads(items);
+  removeUploads(items);
 }
 
 // Removes the files that need nothing else from the user

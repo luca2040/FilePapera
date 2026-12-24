@@ -6,12 +6,12 @@
 function createReturnButton(onclick) {
   const button = createElement(
     "button",
-    "upload-file file-path-return no-margin-bottom",
-    createElement("i", "fa fa-level-up return-span")
+    "view-button file-path-return",
+    createElement("i", "fa fa-arrow-up")
   );
-  button.style.marginRight = "10px";
+  button.ariaLabel = button.title = TRANSLATIONS.shortcut_parent;
   button.onclick = onclick;
-  return createElement("div", "", button);
+  return button;
 }
 
 // The one of the page opens the folders. The ones in the windows have:
@@ -20,27 +20,30 @@ function createReturnButton(onclick) {
 function createPathBar(path, { clickable = true, onOpen = null } = {}) {
   const isInWindow = !clickable || onOpen !== null;
   const open = onOpen ?? openFolder;
-  const bar = createElement(
-    "div",
-    `file-path-info no-text-select ${isInWindow ? "dark" : "no-margin-bottom"}`
-  );
+  const bar = createElement("div", "file-path-info no-text-select");
 
   const folders = ["/", ...getSubPaths(path)];
   for (const folder of folders) {
-    const name = folder === "/" ? "/" : folder.split("/").pop();
-    const span = createElement("span", "path-folder", name);
+    const name = folder === "/" ? TRANSLATIONS.root_folder : folder.split("/").pop();
+    const span = createElement(clickable ? "button" : "span", "path-folder", name);
 
     if (clickable) {
       span.onclick = () => open(folder);
       if (!isInWindow) makeDropTarget(span, folder);
-    } else {
-      span.classList.add("no-selection");
     }
 
-    bar.append(span, createElement("span", "path-separator", ">"));
+    if (folder !== "/") bar.append(createElement("i", "fa fa-chevron-right path-separator"));
+    bar.append(span);
   }
 
-  const container = createElement("div", "file-path-container", bar);
+  // If the path is too long, the end is more important than the start
+  requestAnimationFrame(() => (bar.scrollLeft = bar.scrollWidth));
+
+  const container = createElement(
+    "div",
+    `file-path-container ${isInWindow ? "in-window" : ""}`,
+    bar
+  );
   if (!isInWindow && folders.length > 1) {
     container.prepend(createReturnButton(() => openFolder(folders.at(-2))));
   }
@@ -56,9 +59,13 @@ function createNotFoundBar() {
 
   return createElement(
     "div",
-    "file-path-container",
-    createReturnButton(() => openFolder("/")),
-    createElement("div", "file-path-info no-text-select no-margin-bottom", message)
+    "toolbar",
+    createElement(
+      "div",
+      "file-path-container",
+      createReturnButton(() => openFolder("/")),
+      createElement("div", "file-path-info no-text-select", message)
+    )
   );
 }
 
@@ -81,14 +88,17 @@ function displayFolderTree(path, folders) {
     return elements
       .filter((element) => !element.file)
       .map((element) => {
-        const node = createElement("div", "node");
+        const isOpen = element.path === openFolders[level];
+        const icon = createElement("i", `fa fa-fw ${isOpen ? "fa-folder-open" : "fa-folder"}`);
+        const node = createElement("button", "node", icon, createElement("span", "", element.name));
+        node.title = element.name;
         node.onclick = () => openFolder(element.path);
         makeDropTarget(node, element.path);
 
         const item = createElement("li", "", node);
         if (element.path === path) {
           node.classList.add("current");
-        } else if (element.path === openFolders[level]) {
+        } else if (isOpen) {
           node.classList.add("current-less");
           item.append(createElement("ul", "", ...createLevel(level + 1)));
         }
@@ -97,26 +107,23 @@ function displayFolderTree(path, folders) {
   };
 
   const root = document.getElementById("root-node");
-  root.className = `node node-main ${openFolders.length ? "current-less" : "current"}`;
+  root.className = `node ${openFolders.length ? "current-less" : "current"}`;
   root.onclick = () => openFolder("/");
   makeDropTarget(root, "/");
 
   document.getElementById("main-node-group").replaceChildren(...createLevel(0));
-  scrollTree();
-}
-
-// Keeps the open folder visible
-function scrollTree() {
-  const tree = document.querySelector(".tree");
-  tree.scrollLeft = tree.scrollWidth;
+  document.querySelector(".tree .node.current")?.scrollIntoView({ block: "nearest" });
 }
 
 ////////////////////////////////////////
 // Used storage
 
 function displayStorage({ used_size, max_size }) {
-  const percent = `${((used_size / max_size) * 100).toFixed(1)}%`;
+  const used = (used_size / max_size) * 100;
+  const percent = `${used.toFixed(1)}%`;
 
+  document.getElementById("storage").dataset.level =
+    used >= 95 ? "full" : used >= 85 ? "high" : "normal";
   document.getElementById("storage-bar-progress").style.width = percent;
   document
     .getElementById("storage-bar-info")

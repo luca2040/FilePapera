@@ -1,5 +1,16 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { click, clickAction, file, folder, isOpen, loadPage, openPage, press, settle } from "./helpers/page.js";
+import {
+  click,
+  clickAction,
+  file,
+  folder,
+  isOpen,
+  loadPage,
+  openPage,
+  press,
+  settle,
+  toasts,
+} from "./helpers/page.js";
 
 const byId = (id) => document.getElementById(id);
 const rows = () => Array.from(document.querySelectorAll(".link-row"));
@@ -40,7 +51,6 @@ async function openWithLinks(links, { onDelete } = {}) {
 
 beforeAll(loadPage);
 beforeEach(() => {
-  vi.stubGlobal("alert", vi.fn());
   vi.spyOn(console, "error").mockImplementation(() => {});
   document.execCommand = vi.fn(() => true);
 });
@@ -117,7 +127,7 @@ describe("public links", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     rows()[0].querySelector(".view-button").click();
     await vi.waitFor(() => expect(byId("links-list").textContent).toBe(TRANSLATIONS.no_links));
-    expect(alert).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([]);
   });
 
   it.each([
@@ -136,7 +146,7 @@ describe("public links", () => {
       (options.method ?? "GET") === method ? error : { body: { links: [] } };
     await openPage({ "/": [file("/a.txt")] }, { handlers: { "/links": answer } });
     await action();
-    await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(toasts()).toHaveLength(1));
     expect(isOpen("links")).toBe(false);
     await vi.waitFor(() => expect(history.state?.modal).toBeFalsy());
   });
@@ -147,7 +157,7 @@ describe("public links", () => {
     byId("links-button").click();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     rows()[0].querySelector(".view-button").click();
-    await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(toasts()).toHaveLength(1));
     expect(rows()).toHaveLength(1);
   });
 

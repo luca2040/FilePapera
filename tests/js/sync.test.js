@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getGlobal } from "./helpers/load.js";
-import { isOpen, loadPage, openPage, settle } from "./helpers/page.js";
+import { isOpen, loadPage, openPage, settle, toasts } from "./helpers/page.js";
 import { drop, fileEntry, folderEntry, statuses, waitForStatuses } from "./helpers/uploads.js";
 
 const questions = () => Array.from(document.querySelectorAll(".sync-question"));
@@ -45,7 +45,6 @@ const start = (handlers = {}) =>
 
 beforeAll(loadPage);
 beforeEach(() => {
-  vi.stubGlobal("alert", vi.fn());
   vi.spyOn(console, "error").mockImplementation(() => {});
   globalThis.computeFileHash = vi.fn().mockResolvedValue("a".repeat(64));
   const uploads = getGlobal("filesToProcessList");
@@ -167,7 +166,7 @@ describe("dropping a folder that is already on the server", () => {
     answer(TRANSLATIONS.sync_label);
     await run;
     expect(statuses()).toEqual(["blocked"]);
-    document.querySelector(".upload-row .cancel-files-colored").click();
+    document.querySelector(".upload-row button:last-child").click();
     await drop([fileEntry("/other")]); // Not enough space for this one too
     await settle();
     expect(server.to("/delete")).toEqual([]);
@@ -191,8 +190,8 @@ describe("dropping a folder that is already on the server", () => {
     await waitForQuestion();
     answer(TRANSLATIONS.sync_label);
     await run;
-    await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
-    expect(alert.mock.calls[0][0]).toContain("/dir/photos/old: Not found");
+    await vi.waitFor(() => expect(toasts()).toHaveLength(1));
+    expect(toasts()[0]).toContain("/dir/photos/old: Not found");
   });
 
   it("doesn't ask if there is nothing to delete, and uploads like any other file", async () => {

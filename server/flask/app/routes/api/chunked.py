@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Iterator
 from flask import current_app
 
+from ...utils.shared_state import read_json
 from .errors import ApiError
 from .storage import get_disk_path, read_blocks, temporary_path, write_blocks
 
@@ -60,7 +61,7 @@ def _lock_path(upload_id: str) -> Path:
 
 def _load_metadata(upload_id: str) -> dict:
     try:
-        return json.loads(_metadata_path(upload_id).read_text())
+        return read_json(_metadata_path(upload_id))
     except FileNotFoundError:
         raise UploadNotFound()
 

@@ -1,0 +1,572 @@
+/* The list of files, with its path bar, menu and selection */
+
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding-top: var(--gap);
+}
+
+/* It covers the files that scroll under it. On its own element, because the ones inside of
+   an element with a backdrop-filter can't have their own */
+.toolbar::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px 0;
+  z-index: -1;
+  background-color: var(--glass-dense);
+  backdrop-filter: blur(20px);
+  mask-image: linear-gradient(#000 calc(100% - 8px), transparent);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+/* Only when there is something under it */
+@supports (animation-timeline: scroll()) {
+  .toolbar::before {
+    animation: fade-in linear both;
+    animation-timeline: scroll(nearest);
+    animation-range: 0 24px;
+  }
+}
+
+@supports not (animation-timeline: scroll()) {
+  .toolbar::before {
+    opacity: 1;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* PATH */
+
+.file-path-container {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+}
+
+.file-path-info {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.path-folder {
+  flex: none;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-soft);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+button.path-folder {
+  cursor: pointer;
+}
+
+.path-folder:last-child {
+  color: var(--text);
+  font-weight: 650;
+}
+
+@media (hover: hover) {
+  button.path-folder:hover {
+    background-color: var(--hover);
+    color: var(--text);
+  }
+}
+
+.path-separator {
+  flex: none;
+  font-size: 9px;
+  color: var(--text-faint);
+}
+
+.path-separator.error {
+  padding: 0 8px;
+  color: var(--red);
+  font-size: 15px;
+}
+
+/* In a window */
+.file-path-container.in-window {
+  min-height: 0;
+  padding: 2px;
+  border-radius: 9px;
+  background-color: rgba(0, 0, 0, 0.22);
+}
+
+.in-window .path-folder {
+  font-size: 13px;
+}
+
+/* COLUMNS */
+
+.list-header,
+.file-container {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+}
+
+.list-header {
+  padding-right: 162px;
+}
+
+.list-header,
+.file-info {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 84px 92px;
+  column-gap: 10px;
+  align-items: center;
+}
+
+.list-header {
+  height: 30px;
+  padding-left: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sort-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sort-button.file-name {
+  grid-column: 1 / 3;
+  justify-self: start;
+  padding-left: 4px;
+}
+
+.sort-button:is(.file-size, .file-date) {
+  flex-direction: row-reverse;
+  justify-self: end;
+}
+
+.sort-button.file-size {
+  grid-column: 3;
+}
+
+.sort-button i {
+  font-size: 9px;
+  opacity: 0;
+  transform: rotate(180deg);
+  transition: transform 0.25s var(--ease), opacity 0.15s;
+}
+
+.sort-button[aria-pressed="true"] {
+  color: var(--purple-light);
+}
+
+.sort-button[aria-pressed="true"] i {
+  opacity: 1;
+}
+
+.sort-button.reversed i {
+  transform: none;
+}
+
+/* ROWS */
+
+#all-files-container {
+  padding: 6px 0;
+}
+
+#all-files-container.enters-from-right {
+  animation: enter-from-right 0.22s var(--ease);
+}
+
+#all-files-container.enters-from-left {
+  animation: enter-from-left 0.22s var(--ease);
+}
+
+@keyframes enter-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+}
+
+@keyframes enter-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+}
+
+.file-container {
+  height: 38px;
+  border-radius: 9px;
+  -webkit-touch-callout: none;
+  transition: background-color 0.12s;
+}
+
+.file-info {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  padding-left: 12px;
+}
+
+.file-info .file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.file-size,
+.file-date {
+  font-size: 12.5px;
+  color: var(--text-soft);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-size {
+  grid-column: 3;
+}
+
+.file-date {
+  grid-column: 4;
+}
+
+/* On a touch screen the last touched row would keep the color */
+@media (hover: hover) {
+  .file-container:hover {
+    background-color: var(--hover);
+  }
+}
+
+.file-container[selected] {
+  background-color: var(--purple-soft);
+}
+
+.file-container.dragged-over {
+  background-color: var(--purple-soft);
+  box-shadow: inset 0 0 0 1px var(--purple);
+}
+
+.file-container:focus {
+  outline: none;
+}
+
+.file-container:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
+}
+
+/* What was just uploaded or created */
+.file-container.new {
+  animation: new-file 1.8s ease-out;
+}
+
+@keyframes new-file {
+  from {
+    background-color: rgba(99, 209, 32, 0.35);
+  }
+}
+
+/* Like in Finder */
+.hidden-file :is(.file-name, .file-size, .file-date),
+.sync-missing .hidden-file {
+  color: var(--text-faint);
+}
+
+.file-actions {
+  display: flex;
+  margin-left: 6px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.file-container:is(:hover, :focus-visible, [selected]) .file-actions {
+  opacity: 1;
+}
+
+/* With a finger there is no way to discover them */
+@media (hover: none) {
+  .file-actions {
+    opacity: 1;
+  }
+}
+
+.file-action-button {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-soft);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.file-action-button:hover {
+  background-color: var(--green-soft);
+  color: var(--green-light);
+}
+
+.file-action-button.dangerous:hover {
+  background-color: var(--red-soft);
+  color: var(--red);
+}
+
+.file-menu-button {
+  display: none;
+}
+
+.empty-folder {
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  padding: 18vh 20px;
+  color: var(--text-soft);
+  text-align: center;
+}
+
+.empty-folder strong {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* MENU */
+
+#actions-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  width: 200px;
+  padding: 5px;
+  border-radius: 12px;
+  outline: none;
+  background-color: var(--glass-dense);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
+  animation: appear 0.14s var(--ease);
+}
+
+#actions-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+#actions-menu i {
+  color: var(--green);
+}
+
+#actions-menu button:is(:hover, :focus-visible) {
+  background-color: var(--raised);
+}
+
+#actions-menu .dangerous,
+#actions-menu .dangerous i {
+  color: var(--red);
+}
+
+/* SELECTION */
+
+#selection-bar {
+  position: fixed;
+  bottom: 20px;
+  left: calc(50% + var(--sidebar-width) / 2);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px 5px 16px;
+  border-radius: 14px;
+  background-color: var(--glass-dense);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 0 0 1px rgba(168, 85, 247, 0.45), var(--shadow);
+  transform: translateX(-50%);
+  animation: rise 0.22s var(--ease);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+
+/* The bar must not cover the last files */
+.main:has(#selection-bar:not([hidden]), #upload-pill:not([hidden])) .main-inner {
+  padding-bottom: calc(80px + env(safe-area-inset-bottom));
+}
+
+#selection-count {
+  margin-right: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--purple-light);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.selection-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.selection-button i {
+  color: var(--text-soft);
+}
+
+@media (hover: hover) {
+  .selection-button:hover {
+    background-color: var(--raised);
+  }
+}
+
+@media (max-width: 1000px) {
+  /* The actions are in the menu, to leave more space to the names */
+  .file-actions {
+    display: none;
+  }
+
+  .file-menu-button {
+    display: grid;
+    margin-left: 6px;
+  }
+
+  .list-header {
+    padding-right: 46px;
+  }
+}
+
+@media (max-width: 768px) {
+  .toolbar {
+    padding-top: 0;
+  }
+
+  /* Size and date go below the name */
+  .file-container {
+    height: 54px;
+    padding-right: 0;
+  }
+
+  .file-info {
+    grid-template-columns: 22px auto minmax(0, 1fr);
+    grid-template-rows: 20px 16px;
+    align-content: center;
+    padding-left: 8px;
+    row-gap: 1px;
+  }
+
+  .file-info i {
+    grid-row: 1 / 3;
+    font-size: 17px;
+  }
+
+  .file-info .file-name {
+    grid-column: 2 / 4;
+    font-size: 15px;
+  }
+
+  .file-info :is(.file-size, .file-date) {
+    grid-column: auto;
+    grid-row: 2;
+    text-align: left;
+    font-size: 12.5px;
+  }
+
+  .file-menu-button {
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .list-header {
+    display: flex;
+    gap: 18px;
+    height: 36px;
+    padding: 0 8px;
+  }
+
+  .sort-button {
+    height: 36px;
+    font-size: 13px;
+  }
+
+  .sort-button:is(.file-size, .file-date) {
+    flex-direction: row;
+  }
+
+  .sort-button.file-name {
+    padding: 0;
+  }
+
+  #actions-menu button {
+    height: 44px;
+    font-size: 15px;
+  }
+
+  #selection-bar {
+    left: 50%;
+    bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .selection-button {
+    min-width: 44px;
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .selection-button span {
+    display: none;
+  }
+}

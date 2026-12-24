@@ -12,6 +12,7 @@ import {
   press,
   row,
   settle,
+  toasts,
 } from "./helpers/page.js";
 import { pausedAnswer } from "./helpers/uploads.js";
 
@@ -23,7 +24,6 @@ const isNotFoundShown = () => !!document.querySelector(".path-separator.error");
 beforeAll(loadPage);
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.stubGlobal("alert", vi.fn());
 });
 afterEach(async () => {
   await settle(); // Going back in the history is not immediate
@@ -34,7 +34,7 @@ afterEach(async () => {
 describe("helpers", () => {
   it.each([
     [0, "0 B"],
-    [512, "512.00\u00a0B"],
+    [512, "512\u00a0B"],
     [1024, "1.00\u00a0KB"],
     [1024 ** 2, "1.00\u00a0MB"],
     [1024 ** 3, "1.00\u00a0GB"],
@@ -160,10 +160,11 @@ describe("order", () => {
     click("c.txt");
     const [requests, entries] = [server.requests.length, history.length];
 
-    const [sortButton, orderButton] = ["sort-button", "sort-order-button"].map(byId);
-    orderButton.click();
+    const sortButton = (sort) => document.querySelector(`.sort-button[data-sort="${sort}"]`);
+    sortButton(0).click(); // Already sorted by name
     expect(names()).toEqual(["b", "A", "c.txt", "B.txt", "a.txt"]);
-    sortButton.click();
+    sortButton(1).click();
+    sortButton(1).click();
     expect(names()).toEqual(["A", "b", "a.txt", "c.txt", "B.txt"]);
 
     expect(location.search).toBe("?sortBy=1&viewOrder=true");
@@ -250,7 +251,7 @@ describe("navigation", () => {
     Object.assign(answer, { status: 500, body: { error: "Server error" } });
     await getGlobal("reloadFilesRequest")();
     await settle();
-    expect(alert).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Server error"));
+    expect(toasts()).toEqual([expect.stringContaining("Server error")]);
   });
 });
 
@@ -273,11 +274,9 @@ describe("errors", () => {
     try {
       await getGlobal("reloadFilesRequest")();
       vi.advanceTimersByTime(900);
-      expect(alert).not.toHaveBeenCalled(); // By now the browser has left the page
+      expect(toasts()).toEqual([]); // By now the browser has left the page
       vi.advanceTimersByTime(200);
-      expect(alert).toHaveBeenCalledExactlyOnceWith(
-        expect.stringContaining(TRANSLATIONS.network_error)
-      );
+      expect(toasts()).toEqual([expect.stringContaining(TRANSLATIONS.network_error)]);
     } finally {
       vi.useRealTimers();
     }
@@ -293,7 +292,7 @@ describe("errors", () => {
     await getGlobal("reloadFilesRequest")();
     await settle();
     expect(navigation).toHaveBeenCalledWith(expect.stringContaining("navigation"));
-    expect(alert).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([]);
   });
 });
 
@@ -309,7 +308,7 @@ describe("path bar, tree and sidebar", () => {
   it("open the folders", async () => {
     await openPage(folders, { url: "/index?path=/a/b" });
     const bar = Array.from(document.querySelectorAll(".path-folder"));
-    expect(bar.map((span) => span.textContent)).toEqual(["/", "a", "b"]);
+    expect(bar.map((span) => span.textContent)).toEqual(["All files", "a", "b"]);
 
     document.querySelector(".file-path-return").click();
     expect(path()).toBe("/a");
@@ -475,12 +474,10 @@ describe("windows", () => {
 
   it("close the menu of a file after choosing an action", async () => {
     await openPage(content());
-    row("dir").querySelector(".file-actions-dropdown-open button").click();
-    const menu = row("dir").querySelector(".file-actions-dropdown-element");
-    expect(menu.classList.contains("show")).toBe(true);
-    menu.querySelectorAll("button")[1].click();
+    row("dir").querySelector(".file-menu-button").click();
+    byId("actions-menu").querySelectorAll("button")[1].click();
     expect(isOpen("file-rename")).toBe(true);
-    expect(menu.classList.contains("show")).toBe(false);
+    expect(byId("actions-menu")).toBeNull();
   });
 });
 
@@ -519,7 +516,7 @@ describe("deleting", () => {
     click("b", { ctrlKey: true });
     press("Delete");
     byId("delete-file-save").click();
-    await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(toasts()).toHaveLength(1));
     expect(server.to("/delete")).toHaveLength(1);
     expect(server.to("/list").length).toBeGreaterThan(requests);
   });
@@ -573,7 +570,7 @@ describe("moving", () => {
     expect(server.to("/move").map(({ data }) => data)).toEqual([
       { paths: ["/a", "/b"], folder: "/dir" },
     ]);
-    expect(alert).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([]);
     expect(byId("delete-file-name").textContent).toBe("a");
     expect(byId("delete-file-cancel").style.display).toBe("none");
     byId("delete-file-save").click();
@@ -623,7 +620,7 @@ describe("moving", () => {
     await openPage({ "/": content }, { handlers: { "/move": answer } });
     click("a");
     drop(row("dir").querySelector(".file-info"));
-    await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(toasts()).toHaveLength(1));
     expect(isOpen("delete-file")).toBe(false);
   });
 
@@ -638,7 +635,7 @@ describe("moving", () => {
     drop(row("dir").querySelector(".file-info"));
     await vi.waitFor(() => expect(isOpen("delete-file")).toBe(true));
     expect(byId("delete-file-name").textContent).toBe("a");
-    expect(alert.mock.calls[0][0]).toContain("/b: Not found");
+    expect(toasts()[0]).toContain("/b: Not found");
     byId("delete-file-save").click();
   });
 

@@ -13,7 +13,7 @@ function createPublicLink({ path, name }) {
   };
   openNamesModal(TRANSLATIONS.create_link_label, [name], create, {
     help: TRANSLATIONS.create_link_help,
-    isDangerous: false,
+    saveLabel: TRANSLATIONS.create_label,
     opensWindow: true,
   });
 }
@@ -41,17 +41,17 @@ async function openLinksWindow(newToken = null) {
 function updateNoLinksMessage() {
   const list = document.getElementById("links-list");
   if (list.childElementCount > 0) return;
-  list.append(createElement("div", "move-empty", TRANSLATIONS.no_links));
+  list.append(createElement("div", "names-empty", TRANSLATIONS.no_links));
 }
 
 function createLinkRow({ token, path, file, creation_date, downloading }) {
-  const url = createElement("input", "rename-modal-input link-url");
+  const url = createElement("input", "input link-url");
   url.readOnly = true;
   url.value = `${window.location.origin}/share/${token}`;
   url.ariaLabel = `${TRANSLATIONS.public_links} ${path}`;
   url.onfocus = () => url.select();
 
-  const copyButton = createElement("button", "modal-save-button link-copy", TRANSLATIONS.copy_label);
+  const copyButton = createElement("button", "button link-copy", TRANSLATIONS.copy_label);
   copyButton.onclick = async () => {
     if (!(await copyText(url))) return;
     copyButton.textContent = TRANSLATIONS.copied_label;
@@ -67,7 +67,8 @@ function createLinkRow({ token, path, file, creation_date, downloading }) {
     createElement(
       "div",
       "link-info",
-      createElement("span", `link-path ${file ? "add-file-icon" : "add-folder-icon"}`, path),
+      createFileIcon(path, file),
+      createElement("span", "link-path", path),
       createElement("span", "link-date", downloading ? TRANSLATIONS.link_in_use : creation_date)
     ),
     createElement("div", "link-actions", url, copyButton, deleteButton)

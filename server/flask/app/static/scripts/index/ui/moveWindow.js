@@ -54,13 +54,18 @@ async function showMoveDestination(elements, path) {
   list.scrollTop = 0;
   list.replaceChildren(
     ...folders.map(({ name, path: folderPath }) => {
-      const button = createElement("button", "move-folder add-folder-icon", name);
+      const button = createElement(
+        "button",
+        "name-row",
+        createFileIcon(name, false),
+        name
+      );
       button.onclick = () => open(folderPath);
       return button;
     })
   );
   if (folders.length === 0) {
-    list.append(createElement("div", "move-empty", TRANSLATIONS.no_folders));
+    list.append(createElement("div", "names-empty", TRANSLATIONS.no_folders));
   }
 
   // The elements are already in the folder of the page

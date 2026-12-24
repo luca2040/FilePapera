@@ -10,76 +10,36 @@
     {% endassets %} {% assets "external_styles" %}
     <link rel="stylesheet" href="{{ ASSET_URL }}" />
     {% endassets %}
-    <script>
-      const TRANSLATIONS = {{ translations | tojson }};
-    </script>
   </head>
   <body>
-    <div class="main-inner">
-      <div class="titlebar">
-        <div class="title-container">
-          <img src="{{ url_for('static', filename='icons/name_icon.png') }}"
-          alt="{{ translations["title_html"] }}" class="title-icon" />
+    <main class="cover">
+      <form class="window small" method="POST" data-smoke-figure="above">
+        <img src="{{ url_for('static', filename='icons/name_icon.png') }}" alt="{{ translations["title_html"] }}" class="logo" />
+        {% with messages = get_flashed_messages(with_categories=true) %} {% for
+        category, message in messages %}
+        <div class="error" role="alert">
+          {% if category == "error" %}{{ translations["wrong_credentials_html"] }}{% else
+          %}{{ message }}{% endif %}
         </div>
-      </div>
-      <div class="modal-background transparent">
-        <div class="login-modal">
-          <div class="modal-title" style="margin-bottom: 20px">
-            {{ translations["login_html"] }}
-          </div>
-          {% with messages = get_flashed_messages(with_categories=true) %} {% if
-          messages %}
-          <div
-            class="file-path-info no-text-select"
-            style="background-color: var(--bg-dark)"
+        {% endfor %} {% endwith %}
+        <label for="username">{{ translations["username_input_html"] }}</label>
+        <input class="input" id="username" name="username" autocomplete="username" autocapitalize="off" required autofocus />
+        <label for="password">{{ translations["password_input_html"] }}</label>
+        <div class="password-container">
+          <input type="password" class="input" id="password" name="password" autocomplete="current-password" required />
+          <button
+            type="button"
+            class="view-button password-button"
+            onclick="showPassword()"
+            title="{{ translations["show_password"] }}"
+            aria-label="{{ translations["show_password"] }}"
           >
-            {% for category, message in messages %}
-            {% if category == "error" %}
-            <span class="path-separator {{ category }}">
-              {{ translations["wrong_credentials_html"] }}
-            </span>
-            {% else %}
-            <span class="path-separator {{ category }}"> {{ message }} </span>
-            {% endif %} {% endfor %}
-          </div>
-          {% endif %} {% endwith %}
-          <form method="POST">
-            <label for="username" class="file-name"
-              >{{ translations["username_input_html"] }}</label
-            >
-            <input
-              type="text"
-              name="username"
-              class="rename-modal-input"
-              style="margin-bottom: 10px"
-              required=""
-            />
-            <label for="password" class="file-name"
-              >{{ translations["password_input_html"] }}</label
-            >
-            <div class="password-container">
-              <input
-                type="password"
-                name="password"
-                id="password"
-                class="rename-modal-input"
-                required
-              />
-              <button
-                type="button"
-                class="rename-modal-input password-button"
-                onclick="showPassword()"
-              >
-                <i class="fa-solid fa-eye"></i>
-              </button>
-            </div>
-            <input type="submit" value="{{
-            translations["login_confirm_button_html"] }}"
-            class="modal-save-button" />
-          </form>
+            <i class="fa-solid fa-eye"></i>
+          </button>
         </div>
-      </div>
-    </div>
+        <button class="button primary">{{ translations["login_confirm_button_html"] }}</button>
+      </form>
+    </main>
 
     {% assets "login_scripts" %}
     <script type="text/javascript" src="{{ ASSET_URL }}"></script>

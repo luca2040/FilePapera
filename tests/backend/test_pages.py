@@ -50,7 +50,7 @@ def test_main_bundle_contains_every_script(auth_client, app):
         assert all(f"function {name}(" in bundle for name in names), script
 
 
-@pytest.mark.parametrize("lang, title", [("en", "Upload file"), ("it", "Carica file")])
+@pytest.mark.parametrize("lang, title", [("en", "New folder"), ("it", "Nuova cartella")])
 def test_index_language(auth_client, lang, title):
     page = auth_client.get(f"/index?lang={lang}").get_data(as_text=True)
     assert f'<html lang="{lang}">' in page

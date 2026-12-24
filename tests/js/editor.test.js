@@ -1,7 +1,16 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getGlobal } from "./helpers/load.js";
-import { file, isOpen, loadPage, names, openPage, press, settle } from "./helpers/page.js";
+import {
+  file,
+  isOpen,
+  loadPage,
+  names,
+  openPage,
+  press,
+  settle,
+  toasts,
+} from "./helpers/page.js";
 import { pausedAnswer } from "./helpers/uploads.js";
 
 const byId = (id) => document.getElementById(id);
@@ -33,7 +42,6 @@ beforeAll(() => {
 });
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.stubGlobal("alert", vi.fn());
   vi.stubGlobal("confirm", vi.fn(() => true));
 });
 afterEach(async () => {
@@ -54,7 +62,7 @@ describe("editor", () => {
     expect(document.querySelector(".view-lines").dataset.lines).toBe("1\n2\n3");
 
     press("s", input(), { ctrlKey: true });
-    await vi.waitFor(() => expect(byId("view-file-details").textContent).toContain("7.00"));
+    await vi.waitFor(() => expect(byId("view-file-details").textContent).toContain("7\u00a0B"));
     expect(saved(server)).toEqual([["/a.py", "x = 2\ny = 3\n"]]);
     expect(byId("view-file-save").disabled).toBe(true);
     byId("view-file-save").onclick();
@@ -99,7 +107,7 @@ describe("editor", () => {
     await edit("a.txt", "a", { "/edit": () => ({ status: 401, body: { error: "Unauthorized" } }) });
     write("b");
     byId("view-file-save").click();
-    await vi.waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(toasts()).toHaveLength(1));
     expect([input().value, byId("view-file-save").disabled]).toEqual(["b", false]);
   });
 

@@ -1,26 +1,13 @@
-import { readFileSync } from "node:fs";
 import { vi } from "vitest";
-import { getGlobal, loadScript } from "./load.js";
+import { getGlobal } from "./load.js";
+import { loadPage, setPageHtml } from "./page.js";
 
 const MB = 1024 * 1024;
 
-export function loadUploadScripts() {
-  globalThis.TRANSLATIONS = JSON.parse(
-    readFileSync("server/flask/app/lang/en.json", "utf8")
-  );
-  Element.prototype.scrollIntoView = () => {}; // Not implemented by jsdom
-
-  loadScript("index/upload.js");
-  loadScript("index/ui/uploadList.js");
-  loadScript("index/utils/api.js");
-}
+export const loadUploadScripts = loadPage;
 
 export function resetUploads() {
-  document.body.innerHTML = `
-    <button id="main-replace-button"></button>
-    <button id="main-retry-button"></button>
-    <button id="main-cancel-button"></button>
-    <div id="new-files-uploading-list"></div>`;
+  setPageHtml();
   getGlobal("filesToProcessList").length = 0;
   getGlobal("activeChunkedUploads").clear();
   globalThis.reloadFilesRequest = vi.fn().mockResolvedValue(undefined);
