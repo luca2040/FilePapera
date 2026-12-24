@@ -11,6 +11,7 @@ function hideModals() {
   document.querySelectorAll(".modal-background").forEach((modal) => {
     modal.style.display = "none";
   });
+  clearPreview();
 }
 
 function closeModal() {

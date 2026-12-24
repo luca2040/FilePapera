@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getGlobal } from "./helpers/load.js";
-import { file, isOpen, loadPage, openPage, settle } from "./helpers/page.js";
+import { file, folder, isOpen, loadPage, openPage, press, settle } from "./helpers/page.js";
 import { pausedAnswer } from "./helpers/uploads.js";
 
 const MB = 1024 * 1024;
@@ -64,13 +64,13 @@ describe("content", () => {
     expect(content().textContent).toBe(code);
     expect(content().querySelector("img")).toBeNull();
     expect(content().querySelector("code .hljs-keyword").textContent).toBe("const");
-    expect(content().classList.contains("cdbg")).toBe(true);
+    expect(content().querySelector(".view-lines").dataset.lines).toBe("1\n2\n3\n4");
   });
 
   it("of text is shown as it is", async () => {
     await openWith("<b>a</b>\n  b");
     await preview("a.txt");
-    expect(content().innerHTML).toBe("&lt;b&gt;a&lt;/b&gt;\n  b");
+    expect(content().firstChild.innerHTML).toBe("&lt;b&gt;a&lt;/b&gt;\n  b");
   });
 
   it("of markdown can't run scripts", async () => {
@@ -104,14 +104,12 @@ describe("content", () => {
     expect(content().textContent).toBe(TRANSLATIONS.error_loading_file);
   });
 
-  it("of an image appears when it's loaded", async () => {
+  it("of an image is visible while it loads, together with the loading wheel", async () => {
     await openPage({ "/": [] });
     preview("a.png");
     const image = content().querySelector("img");
-    expect(image.style.display).toBe("none");
     expect(content().querySelector(".loading-container")).not.toBeNull();
     image.onload();
-    expect(image.style.display).toBe("block");
     expect(content().querySelector(".loading-container")).toBeNull();
 
     preview("broken.png");
@@ -125,9 +123,9 @@ describe("content", () => {
     const frame = content().querySelector("iframe");
     const { searchParams } = new URL(frame.src);
     expect(Object.fromEntries(searchParams)).toEqual({ filepath: "/a.pdf", pdf: "true" });
-    expect(frame.style.display).toBe("none");
+    expect(frame.style.visibility).toBe("hidden");
     frame.onload();
-    expect(frame.style.display).toBe("block");
+    expect(frame.style.visibility).toBe("");
     expect(content().querySelector(".loading-container")).toBeNull();
   });
 
@@ -142,5 +140,150 @@ describe("content", () => {
     preview("a+b & 100%.png");
     const url = new URL(content().querySelector("img").src);
     expect(url.searchParams.get("filepath")).toBe("/a+b & 100%.png");
+  });
+});
+
+describe("window", () => {
+  const byId = (id) => document.getElementById(id);
+  const files = [
+    file("/a.png", { size: 2048 }),
+    file("/b.zip"),
+    file("/c.txt"),
+    folder("/dir.txt"),
+    file("/d.png"),
+  ];
+  const open = () => openPage({ "/": files }, { handlers: { "/download": () => ({ body: "text" }) } });
+  const title = () => byId("view-file-title").textContent;
+  const isShown = (id) => !byId(id).hidden;
+
+  // jsdom doesn't load images and has no layout
+  const load = (width, height) => {
+    const image = content().querySelector("img");
+    Object.defineProperty(image, "naturalWidth", { value: width });
+    Object.defineProperty(image, "naturalHeight", { value: height });
+    image.onload();
+    return image;
+  };
+  const imageSize = () =>
+    ["width", "height"].map((side) =>
+      byId("view-file-modal").style.getPropertyValue(`--image-${side}`)
+    );
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
+  });
+
+  it("goes through the files that can be opened, in the order of the page", async () => {
+    await open();
+    const entries = history.length;
+    await preview("a.png");
+    expect([isShown("view-file-previous"), isShown("view-file-next")]).toEqual([false, true]);
+    byId("view-file-next").click();
+    expect(title()).toBe("c.txt");
+    press("ArrowRight");
+    expect(title()).toBe("d.png");
+    expect([isShown("view-file-previous"), isShown("view-file-next")]).toEqual([true, false]);
+    press("ArrowRight");
+    expect(title()).toBe("d.png");
+    press("ArrowLeft");
+    expect(title()).toBe("c.txt");
+
+    expect(history.length).toBeLessThanOrEqual(entries + 1); // Going back closes it
+  });
+
+  it("closes with esc, and forgets the file", async () => {
+    await open();
+    await preview("a.png");
+    load(300, 200);
+    const image = content().querySelector("img");
+    press("Escape");
+    expect(isOpen("view-file")).toBe(false);
+    expect(content().childNodes).toHaveLength(0);
+    expect(image.hasAttribute("src")).toBe(false); // Or it would still be downloading
+    expect(imageSize()).toEqual(["", ""]);
+    press("ArrowRight");
+    expect(isOpen("view-file")).toBe(false);
+  });
+
+  it("takes the shape of the image, and shows its size", async () => {
+    await open();
+    preview("a.png", { size: 2048 });
+    expect(byId("view-file-details").textContent).toBe("2.00\u00a0KB");
+    load(4000, 3000);
+    expect(imageSize()).toEqual(["4000", "3000"]);
+    const details = Array.from(byId("view-file-details").children, (e) => e.textContent);
+    expect(details).toEqual(["4000 \u00d7 3000", "2.00\u00a0KB"]);
+  });
+
+  it.each([
+    [24, 12, ["512", "256"]],
+    [0, 0, ["512", "512"]],
+    [2000, 1000, ["2000", "1000"]],
+  ])("enlarges vectorial images of %i x %i", async (width, height, size) => {
+    await open();
+    preview("a.svg");
+    load(width, height);
+    expect(imageSize()).toEqual(size);
+  });
+
+  it("goes back to the normal size if an image can't be loaded", async () => {
+    await open();
+    preview("a.png");
+    load(300, 200);
+    preview("d.png");
+    content().querySelector("img").onerror();
+    expect(imageSize()).toEqual(["", ""]);
+  });
+
+  it("zooms only the images that are larger than it", async () => {
+    await open();
+    const isZoomed = () => content().classList.contains("zoomed");
+    preview("a.png");
+    load(300, 200).click();
+    expect([isShown("view-file-zoom"), isZoomed()]).toEqual([false, false]);
+
+    preview("d.png");
+    const image = load(4000, 3000);
+    expect(isShown("view-file-zoom")).toBe(true);
+    image.click();
+    expect(isZoomed()).toBe(true);
+    press("ArrowLeft"); // Moves the image
+    expect(title()).toBe("d.png");
+    byId("view-file-zoom").click();
+    expect(isZoomed()).toBe(false);
+
+    image.click();
+    preview("a.png");
+    expect(isZoomed()).toBe(false);
+  });
+
+  it("downloads the open file", async () => {
+    await open();
+    await preview("c.txt");
+    const download = vi.spyOn(globalThis, "downloadFile").mockImplementation(() => {});
+    byId("view-file-download").click();
+    expect(download).toHaveBeenCalledExactlyOnceWith("/c.txt");
+  });
+
+  it("opens the links of a markdown file in a new page", async () => {
+    await openWith("[link](https://example.com)");
+    await preview("a.md");
+    expect(content().querySelector("a").target).toBe("_blank");
+  });
+
+  it("closes with a click outside, but not when a selection ends there", async () => {
+    await open();
+    await preview("c.txt");
+    const background = byId("view-file-modal");
+    const press = (element) =>
+      element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+
+    press(content());
+    background.click();
+    expect(isOpen("view-file")).toBe(true);
+
+    press(background);
+    background.click();
+    expect(isOpen("view-file")).toBe(false);
   });
 });

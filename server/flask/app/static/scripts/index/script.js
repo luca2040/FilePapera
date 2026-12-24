@@ -67,15 +67,24 @@ document.addEventListener("DOMContentLoaded", () => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Delete") onDeleteKey(event);
+  else if (event.key === "Escape") closeModal();
+  else onPreviewKey(event);
+});
+
+// Selecting text in a window and releasing the mouse outside of it is a click on the
+// background for the browser, but it must not close the window
+let wasPressedInWindow = false;
+
+document.addEventListener("mousedown", (event) => {
+  wasPressedInWindow = event.target.closest(".modal-background > *") !== null;
 });
 
 document.addEventListener("click", (event) => {
   const { target } = event;
 
   // The background of a window, or one of its close buttons
-  if (target.matches(".modal-background") || target.closest("[data-close-modal]")) {
-    closeModal();
-  }
+  const isBackground = target.matches(".modal-background") && !wasPressedInWindow;
+  if (isBackground || target.closest("[data-close-modal]")) closeModal();
   if (!target.closest(".sidebar, .menu-btn")) closeSidebar();
   closeDropdowns();
 
@@ -101,6 +110,7 @@ document.addEventListener("dragstart", (event) => {
 
 window.addEventListener("resize", () => {
   closeDropdowns();
+  updateZoom();
   if (window.innerWidth >= 768) closeSidebar();
 });
 

@@ -210,16 +210,60 @@
     </div>
 
     <div class="modal-background" id="view-file-modal">
-      <div class="view-modal">
-        <div class="modal-header">
-          <div class="modal-title" id="view-file-title"></div>
+      <div
+        class="view-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="view-file-title"
+      >
+        <div class="view-header">
+          <div class="view-info">
+            <div class="view-title" id="view-file-title"></div>
+            <div class="view-details" id="view-file-details"></div>
+          </div>
           <button
-            class="file-action-button modal-close-button"
+            class="view-button"
+            id="view-file-zoom"
+            title="{{ translations["zoom_label"] }}"
+            aria-label="{{ translations["zoom_label"] }}"
+          >
+            <i class="fa fa-magnifying-glass-plus"></i>
+          </button>
+          <button
+            class="view-button"
+            id="view-file-download"
+            title="{{ translations["download_label"] }}"
+            aria-label="{{ translations["download_label"] }}"
+          >
+            <i class="fa fa-download"></i>
+          </button>
+          <button
+            class="view-button"
+            title="{{ translations["close_button_html"] }}"
+            aria-label="{{ translations["close_button_html"] }}"
             data-close-modal
-          ></button>
+          >
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
-        <div class="view-modal-element scrollable" id="view-file-content"></div>
+        <div class="view-content scrollable" id="view-file-content" tabindex="-1"></div>
       </div>
+      <button
+        class="view-button view-navigation"
+        id="view-file-previous"
+        title="{{ translations["previous_file"] }}"
+        aria-label="{{ translations["previous_file"] }}"
+      >
+        <i class="fa fa-chevron-left"></i>
+      </button>
+      <button
+        class="view-button view-navigation"
+        id="view-file-next"
+        title="{{ translations["next_file"] }}"
+        aria-label="{{ translations["next_file"] }}"
+      >
+        <i class="fa fa-chevron-right"></i>
+      </button>
     </div>
 
     {% assets "main_scripts" %}

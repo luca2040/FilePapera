@@ -1,17 +1,18 @@
-// Preview of the files
+// Preview of the files: which ones can be opened, and how their content is shown.
+// The window around them is in ui/previewWindow.js
 
 const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "gif", "bmp", "svg", "webp", "ico"];
 const TEXT_EXTENSIONS = ["txt", "gitignore"];
 
 const MB = 1024 * 1024;
 
-// For each type of preview, the largest file that can be opened and the classes of the window
-const PREVIEW_TYPES = {
-  markdown: { maxSize: MB, className: "y w" },
-  text: { maxSize: MB, className: "x y text-preview" },
-  code: { maxSize: MB, className: "x y cdbg" },
-  image: { maxSize: 50 * MB, className: "y-image" },
-  pdf: { maxSize: 500 * MB, className: "" },
+// For each type of preview, the largest file that can be opened
+const PREVIEW_MAX_SIZES = {
+  markdown: MB,
+  text: MB,
+  code: MB,
+  image: 50 * MB,
+  pdf: 500 * MB,
 };
 
 function getFileExtension(name) {
@@ -39,78 +40,97 @@ function getPreviewType({ name, size }) {
   else if (IMAGE_EXTENSIONS.includes(extension)) type = "image";
   else if (getCodeLanguage(name)) type = "code";
 
-  return type && size <= PREVIEW_TYPES[type].maxSize ? type : null;
+  return type && size <= PREVIEW_MAX_SIZES[type] ? type : null;
 }
 
 function openPreview(element) {
   const type = getPreviewType(element);
   if (!type) return;
 
-  const loader = createElement(
-    "div",
-    "loading-container",
-    createElement("div", "loading-icon")
-  );
-
-  // A new container for each file: if another one is opened before this is loaded, this one
+  // A new element for each file: if another one is opened before this is loaded, this one
   // is not in the page anymore and can't replace it
-  const container = createElement(
-    "div",
-    `view-modal-element scrollable ${PREVIEW_TYPES[type].className}`,
-    loader
-  );
-  container.id = "view-file-content";
-  document.getElementById("view-file-content").replaceWith(container);
-  document.getElementById("view-file-title").textContent = element.name;
-  openModal("view-file-modal");
+  const content = createElement("div");
+  showPreviewWindow(element, type, content);
 
-  if (type === "image") displayImage(element, container, loader);
-  else if (type === "pdf") displayPdf(element, container, loader);
-  else return displayText(element, type, container);
+  if (type === "image") displayImage(element, content);
+  else if (type === "pdf") displayPdf(element, content);
+  else return displayText(element, type, content);
 }
 
-function displayImage({ path }, container, loader) {
-  const image = createElement("img", "view-image");
-  image.style.display = "none";
-  image.onload = () => {
-    loader.remove();
-    image.style.display = "block";
+function displayImage({ path, name }, content) {
+  const image = createElement("img");
+  image.alt = name;
+  image.draggable = false; // Or it couldn't be moved with the mouse when zoomed
+
+  // The size is known long before the end of the loading. The window takes its shape
+  // immediately, and the image appears inside of it
+  const sizeCheck = setInterval(() => {
+    if (!image.isConnected) clearInterval(sizeCheck);
+    else if (image.naturalWidth) setSize();
+  }, 50);
+  const setSize = () => {
+    clearInterval(sizeCheck);
+    if (image.isConnected) setPreviewImage(image, getFileExtension(name) === "svg");
   };
-  image.onerror = () => container.replaceChildren(TRANSLATIONS.error_loading_image);
+
+  image.onload = () => {
+    setSize();
+    image.classList.add("loaded");
+    hidePreviewLoader(content);
+  };
+  image.onerror = () => {
+    clearInterval(sizeCheck);
+    showPreviewMessage(content, TRANSLATIONS.error_loading_image);
+  };
   image.src = getDownloadUrl(path);
-  container.append(image);
+  content.append(image);
 }
 
-function displayPdf({ path }, container, loader) {
-  const frame = createElement("iframe", "view-pdf");
-  frame.style.display = "none";
+function displayPdf({ path, name }, content) {
+  const frame = createElement("iframe");
+  frame.title = name;
+  frame.style.visibility = "hidden"; // It would be white
   frame.onload = () => {
-    loader.remove();
-    frame.style.display = "block";
+    hidePreviewLoader(content);
+    frame.style.visibility = "";
   };
   frame.src = getDownloadUrl(path, { pdf: true });
-  container.append(frame);
+  content.append(frame);
 }
 
-async function displayText({ path, name }, type, container) {
+async function displayText({ path, name }, type, content) {
   let text;
   try {
     text = await loadText(path);
   } catch (error) {
     console.error(error);
-    container.replaceChildren(TRANSLATIONS.error_loading_file);
+    showPreviewMessage(content, TRANSLATIONS.error_loading_file);
     return;
   }
 
   if (type === "text") {
-    container.replaceChildren(text);
+    content.replaceChildren(text);
   } else if (type === "code") {
     const code = createElement("code", `language-${getCodeLanguage(name)}`, text);
-    container.replaceChildren(createElement("pre", "", code));
+    content.replaceChildren(createElement("pre", "", createLineNumbers(text), code));
   } else {
     // Markdown can contain html, and with it also scripts
-    container.innerHTML = DOMPurify.sanitize(marked.parse(text));
+    content.innerHTML = DOMPurify.sanitize(marked.parse(text));
+    // Or following a link would leave the page
+    content.querySelectorAll("a").forEach((link) => {
+      link.target = "_blank";
+      link.rel = "noopener";
+    });
   }
 
-  container.querySelectorAll("pre code").forEach((code) => hljs.highlightElement(code));
+  content.querySelectorAll("pre code").forEach((code) => hljs.highlightElement(code));
+  hidePreviewLoader(content);
+}
+
+function createLineNumbers(text) {
+  // The last line break doesn't start a new line
+  const count = text.replace(/\n$/, "").split("\n").length;
+  const numbers = createElement("div", "view-lines");
+  numbers.dataset.lines = Array.from({ length: count }, (_, i) => i + 1).join("\n");
+  return numbers;
 }
