@@ -8,10 +8,14 @@ const SCRIPTS = [
   "script.js",
   "upload.js",
   "ui/dragDrop.js",
+  "ui/editor.js",
   "ui/files.js",
   "ui/modals.js",
+  "ui/moveWindow.js",
   "ui/navigation.js",
   "ui/previewWindow.js",
+  "ui/selection.js",
+  "ui/shortcuts.js",
   "ui/uploadList.js",
   "utils/api.js",
   "utils/constants.js",
@@ -26,7 +30,6 @@ export function loadPage() {
   Element.prototype.scrollIntoView = () => {}; // Not implemented by jsdom
   setPageHtml();
   SCRIPTS.forEach((script) => loadScript(`index/${script}`));
-  globalThis.isTouchDevice = () => false; // It is for jsdom
 }
 
 function setPageHtml() {
@@ -53,6 +56,7 @@ export const folder = (path, fields = {}) =>
  */
 export async function openPage(folders, { url = "/index", handlers = {} } = {}) {
   setPageHtml();
+  Object.assign(getGlobal("cursor"), { path: null, index: -1 }); // Like when the page is really loaded
   history.replaceState(null, "", url);
   const server = mockServer({
     "/list": ({ params }) => ({
@@ -76,11 +80,13 @@ export const click = (name, options) =>
   row(name)
     .querySelector(".file-info")
     .dispatchEvent(new MouseEvent("click", { bubbles: true, ...options }));
-/** index: 0 download, 1 rename, 2 delete */
+/** index: 0 download, 1 rename, 2 move, 3 delete */
 export const clickAction = (name, index) =>
   row(name).querySelectorAll(".file-actions button")[index].click();
 export const isOpen = (modal) =>
   document.getElementById(`${modal}-modal`).style.display === "flex";
-export const press = (key, target = document.body) =>
-  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+export const press = (key, target = document.activeElement, options = {}) =>
+  target.dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options })
+  );
 export const settle = () => new Promise((resolve) => setTimeout(resolve, 30));

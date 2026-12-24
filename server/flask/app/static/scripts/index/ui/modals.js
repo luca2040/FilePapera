@@ -4,22 +4,35 @@
 // An open window has its own entry in the history, so that going back closes it
 function openModal(id) {
   document.getElementById(id).style.display = "flex";
+  // Or the tab key would go to what is behind the window
+  document.querySelector(".container").inert = true;
   if (!history.state?.modal) history.pushState({ modal: true }, "");
 }
 
 function hideModals() {
+  if (!isModalOpen()) return;
+
   document.querySelectorAll(".modal-background").forEach((modal) => {
     modal.style.display = "none";
   });
   clearPreview();
+  document.querySelector(".container").inert = false;
+
+  // Continue with the keyboard from where it was
+  const row = getCursorRow();
+  if (row) setCursor(row);
 }
 
 function closeModal() {
   // With a double click it would go back twice, leaving the folder
-  if (!isModalOpen()) return;
+  if (!isModalOpen() || !confirmDiscard()) return;
 
   hideModals();
   if (history.state?.modal) history.back();
+}
+
+function isWindowOpen(id) {
+  return document.getElementById(id).style.display === "flex";
 }
 
 function isModalOpen() {
@@ -47,6 +60,7 @@ function openNamesModal(title, names, onConfirm = null) {
   };
 
   openModal("delete-file-modal");
+  document.getElementById("delete-file-save").focus();
 }
 
 // Asks for confirmation, then deletes the files and folders
@@ -64,8 +78,8 @@ function openDeleteModal(title, elements) {
 }
 
 // Asks for a name. onSave does the request, and errorMessages are the messages to show for
-// each type of error that it can throw
-function openNameModal(prefix, name, errorMessages, onSave) {
+// each type of error that it can throw. onSaved is called after it
+function openNameModal(prefix, name, errorMessages, onSave, onSaved = closeModal) {
   const input = document.getElementById(`${prefix}-input`);
   const errorElement = document.getElementById(`${prefix}-error`);
 
@@ -77,7 +91,7 @@ function openNameModal(prefix, name, errorMessages, onSave) {
       errorElement.style.display = "block";
       return;
     }
-    closeModal();
+    onSaved(input.value);
     await reloadFilesRequest();
   };
 
@@ -125,6 +139,32 @@ function openCreateFolderModal() {
   );
 }
 
+function openCreateFileModal() {
+  const errorMessages = {
+    1: TRANSLATIONS.invalid_name,
+    2: TRANSLATIONS.element_already_named,
+  };
+  const folder = getPagePath();
+
+  const startWriting = (name) => {
+    const path = getSubPaths(`${folder}/${name}`).at(-1);
+    const element = { name, path, size: 0, file: true };
+    if (!EDITABLE_TYPES.includes(getPreviewType(element))) return closeModal();
+
+    // Not closeModal(), because the next window takes the place of this one
+    hideModals();
+    openPreview(element, { edit: true });
+  };
+
+  openNameModal(
+    "file-create",
+    "",
+    errorMessages,
+    (name) => createFile(folder, name),
+    startWriting
+  );
+}
+
 // The window to upload files to the given folder
 function openUploadWindow(path) {
   document
@@ -143,4 +183,5 @@ function openUploadWindow(path) {
   clearFinishedUploads();
   displayUploadList();
   openModal("upload-file-modal");
+  document.getElementById("file-selection-input-button").focus();
 }

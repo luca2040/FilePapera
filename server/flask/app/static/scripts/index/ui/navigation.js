@@ -14,11 +14,15 @@ function createReturnButton(onclick) {
   return createElement("div", "", button);
 }
 
+// The one of the page opens the folders. The ones in the windows have:
 // clickable: if false it only shows the path
-function createPathBar(path, { clickable = true } = {}) {
+// onOpen: what to do with the path of the clicked folder
+function createPathBar(path, { clickable = true, onOpen = null } = {}) {
+  const isInWindow = !clickable || onOpen !== null;
+  const open = onOpen ?? openFolder;
   const bar = createElement(
     "div",
-    `file-path-info no-text-select ${clickable ? "no-margin-bottom" : "dark"}`
+    `file-path-info no-text-select ${isInWindow ? "dark" : "no-margin-bottom"}`
   );
 
   const folders = ["/", ...getSubPaths(path)];
@@ -27,8 +31,8 @@ function createPathBar(path, { clickable = true } = {}) {
     const span = createElement("span", "path-folder", name);
 
     if (clickable) {
-      span.onclick = () => openFolder(folder);
-      makeDropTarget(span, folder);
+      span.onclick = () => open(folder);
+      if (!isInWindow) makeDropTarget(span, folder);
     } else {
       span.classList.add("no-selection");
     }
@@ -37,7 +41,7 @@ function createPathBar(path, { clickable = true } = {}) {
   }
 
   const container = createElement("div", "file-path-container", bar);
-  if (clickable && folders.length > 1) {
+  if (!isInWindow && folders.length > 1) {
     container.prepend(createReturnButton(() => openFolder(folders.at(-2))));
   }
   return container;

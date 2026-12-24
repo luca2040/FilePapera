@@ -106,6 +106,44 @@ def create_folder():
     return {"message": "Folder created successfully"}
 
 
+@bp.route("/new/file", methods=["POST"])
+def create_file():
+    path = request.args.get("path", "")
+    name = request.args.get("name", "")
+
+    if not split_path(name):
+        raise ApiError("File name is required", type=1)
+
+    try:
+        open(get_disk_path(f"{path}/{name}"), "x").close()
+    except FileExistsError:
+        raise ApiError("A file or directory with this name already exists", 409, type=2)
+    except (FileNotFoundError, NotADirectoryError):
+        raise ApiError("Folder not found", 404)
+
+    return {"message": "File created successfully"}
+
+
+@bp.route("/edit", methods=["POST"])
+def edit_file():
+    """Replaces the content of a file with the body of the request"""
+    target = get_disk_path(request.args.get("path", ""))
+    content = request.get_data()
+
+    if not os.path.isfile(target):
+        raise ApiError("File not found", 404, type=2)
+
+    added_size = len(content) - os.path.getsize(target)
+    if added_size > 0:
+        check_free_space(added_size)
+
+    with temporary_path(target) as tmp_path:
+        write_blocks(tmp_path, [content])
+        os.replace(tmp_path, target)
+
+    return {"size": len(content)}
+
+
 @bp.route("/reformat", methods=["POST"])
 def rename_or_move():
     old_path = request.args.get("old_path", "")

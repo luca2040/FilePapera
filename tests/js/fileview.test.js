@@ -38,7 +38,11 @@ describe("type of preview", () => {
     ["main.py", "code"],
     ["Dockerfile", "code"],
     ["file.zzz", null],
-    ["noextension", null],
+    ["LICENSE", "text"],
+    ["Makefile", "code"],
+    ["page.html", "code"],
+    ["clip.MP4", "video"],
+    ["song.flac", "audio"],
   ])("%s", (name, type) => {
     expect(getGlobal("getPreviewType")({ name, size: 1 })).toBe(type);
   });
@@ -255,6 +259,37 @@ describe("window", () => {
     image.click();
     preview("a.png");
     expect(isZoomed()).toBe(false);
+  });
+
+  it("zooms with two fingers", async () => {
+    await open();
+    preview("d.png");
+    load(4000, 3000);
+    const scale = () => Number(content().style.getPropertyValue("--zoom"));
+    const finger = (type, pointerId, clientX) =>
+      content().dispatchEvent(
+        Object.assign(new Event(type), { pointerId, clientX, clientY: 0, pointerType: "touch" })
+      );
+    const pinch = (from, to) => {
+      finger("pointerdown", 1, 0);
+      finger("pointerdown", 2, from);
+      finger("pointermove", 2, to);
+    };
+    const release = () => [1, 2].forEach((id) => finger("pointerup", id, 0));
+
+    pinch(100, 200);
+    const zoomed = scale();
+    expect(zoomed).toBeGreaterThan(0.4);
+    expect(zoomed).toBeLessThan(0.6); // Twice the scale to fit 4000 x 3000 in 1000 x 800
+    release();
+    content().querySelector("img").click(); // It was not a tap
+    expect(scale()).toBe(zoomed);
+
+    pinch(100, 10000);
+    expect(scale()).toBe(1);
+    finger("pointermove", 2, 1);
+    release();
+    expect(content().classList.contains("zoomed")).toBe(false);
   });
 
   it("downloads the open file", async () => {

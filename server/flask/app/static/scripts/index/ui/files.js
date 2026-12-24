@@ -1,5 +1,8 @@
 // The list of the files and folders in the open folder
 
+// The folder that is in the list
+let displayedPath = null;
+
 // The data of each row, as received from the server
 const rowElements = new WeakMap();
 
@@ -9,51 +12,6 @@ function formatFileSize(bytes) {
 
   const unit = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
   return `${(bytes / 1024 ** unit).toFixed(2)}\u00a0${units[unit]}`;
-}
-
-////////////////////////////////////////
-// Selection
-
-function getAllRows() {
-  return Array.from(document.querySelectorAll("#all-files-container .file-container"));
-}
-
-function isSelected(row) {
-  return row.hasAttribute("selected");
-}
-
-function getSelectedRows() {
-  return getAllRows().filter(isSelected);
-}
-
-function getSelectedElements() {
-  return getSelectedRows().map((row) => rowElements.get(row));
-}
-
-function deselectAll() {
-  getAllRows().forEach((row) => row.toggleAttribute("selected", false));
-}
-
-// Selects a row and everything between it and the other selected ones
-function selectRangeTo(row) {
-  const rows = getAllRows();
-  const selected = [row, ...getSelectedRows()].map((other) => rows.indexOf(other));
-
-  rows
-    .slice(Math.min(...selected), Math.max(...selected) + 1)
-    .forEach((other) => other.toggleAttribute("selected", true));
-}
-
-function selectRow(row, event) {
-  // On a Mac the key for multiple selection is cmd: ctrl + click is the right click
-  if (event.ctrlKey || event.metaKey) {
-    row.toggleAttribute("selected");
-  } else if (event.shiftKey) {
-    selectRangeTo(row);
-  } else {
-    deselectAll();
-    row.toggleAttribute("selected", true);
-  }
 }
 
 ////////////////////////////////////////
@@ -72,6 +30,11 @@ function createActionButtons(element) {
       onclick: () => openRenameModal(element),
     },
     {
+      label: TRANSLATIONS.move_label,
+      icon: "fa-folder-tree",
+      onclick: () => openMoveWindow([element]),
+    },
+    {
       label: TRANSLATIONS.delete_label,
       icon: "fa-trash",
       onclick: () =>
@@ -88,7 +51,8 @@ function createActionButtons(element) {
       "file-action-button",
       createElement("i", `fa ${icon}`)
     );
-    button.ariaLabel = label;
+    button.ariaLabel = button.title = label;
+    button.tabIndex = -1; // They all have a keyboard shortcut
     button.onclick = onclick;
     return button;
   });
@@ -120,10 +84,10 @@ function createActionsDropdown(element) {
     closeDropdowns();
     if (wasOpen) return;
 
-    // The last row has no space below it
-    const isLast = getAllRows().at(-1)?.contains(openButton);
+    // The last rows may have no space below them
     const { bottom, left } = openButton.getBoundingClientRect();
-    dropdown.style.top = `${isLast ? bottom - 50 : bottom}px`;
+    const maxTop = window.innerHeight - dropdown.offsetHeight - 10;
+    dropdown.style.top = `${Math.min(bottom, maxTop)}px`;
     dropdown.style.left = `${left - 0.875}px`;
 
     dropdown.classList.add("show");
@@ -131,6 +95,10 @@ function createActionsDropdown(element) {
   };
 
   return [createElement("div", "file-actions-dropdown-open", openButton), dropdown];
+}
+
+function openElement(element) {
+  return element.file ? openPreview(element) : openFolder(element.path);
 }
 
 function createFileRow(element) {
@@ -155,15 +123,10 @@ function createFileRow(element) {
     ...createActionsDropdown(element)
   );
   row.draggable = true;
+  row.tabIndex = -1;
   rowElements.set(row, element);
 
-  const open = () => (element.file ? openPreview(element) : openFolder(element.path));
-  if (isTouchDevice()) {
-    info.onclick = open;
-  } else {
-    info.onclick = (event) => selectRow(row, event);
-    info.ondblclick = open;
-  }
+  makeSelectable(row, info, () => openElement(element));
 
   if (!element.file) {
     // The selected files are the ones being dragged
@@ -228,6 +191,7 @@ function createSortButtons() {
     createElement("span", "sort-span", TRANSLATIONS.sort_by),
     sortText
   );
+  sortButton.id = "sort-button";
   sortButton.onclick = () => {
     const { sort, reversed } = getFileViewOrder();
     const nextSort = (sort + 1) % options.length;
@@ -245,6 +209,7 @@ function createSortButtons() {
     orderButton.style.transform = getFileViewOrder().reversed ? "" : "rotate(180deg)";
   };
   updateArrow();
+  orderButton.id = "sort-order-button";
   orderButton.onclick = () => {
     const { sort, reversed } = getFileViewOrder();
     setFileViewOrder(sort, !reversed);
@@ -267,8 +232,10 @@ function displayRowsInOrder() {
 
 ////////////////////////////////////////
 
-// Shows the content of a folder
+// Shows the content of a folder. What was selected and is still there remains selected,
+// because the list is also refreshed when an upload ends
 function displayFiles(path, elements) {
+  const selectedPaths = new Set(getSelectedElements().map((element) => element.path));
   const sortedElements = sortElements(elements, getFileViewOrder());
   const list = createElement(
     "div",
@@ -280,8 +247,15 @@ function displayFiles(path, elements) {
   document
     .getElementById("main-files-div")
     .replaceChildren(createPathBar(path), createSortButtons(), list);
+
+  setSelectedRows(
+    getAllRows().filter((row) => selectedPaths.has(rowElements.get(row).path))
+  );
+  restoreCursor(displayedPath === path);
+  displayedPath = path;
 }
 
 function displayNotFound() {
   document.getElementById("main-files-div").replaceChildren(createNotFoundBar());
+  setSelectedRows([]);
 }

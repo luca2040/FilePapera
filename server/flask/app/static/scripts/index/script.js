@@ -42,20 +42,20 @@ async function reloadFilesRequest() {
   }
 }
 
-function onDeleteKey(event) {
-  const isTyping = event.target.closest?.("input, textarea");
-  const elements = getSelectedElements();
-  if (isTyping || isModalOpen() || elements.length === 0) return;
-
-  openDeleteModal(TRANSLATIONS.delete_label, elements);
-}
-
 document.addEventListener("DOMContentLoaded", () => {
   reloadFilesRequest();
 
   document.getElementById("upload-file-button").onclick = () =>
     openUploadWindow(getPagePath());
   document.getElementById("create-folder-button").onclick = openCreateFolderModal;
+
+  document.getElementById("create-file-button").onclick = openCreateFileModal;
+  document.getElementById("shortcuts-button").onclick = openShortcutsWindow;
+
+  document.getElementById("selection-move").onclick = openMoveSelectedWindow;
+  document.getElementById("selection-delete").onclick = openDeleteSelectedModal;
+  document.getElementById("selection-all").onclick = selectAll;
+  document.getElementById("selection-clear").onclick = deselectAll;
 
   for (const type of ["file", "folder"]) {
     document.getElementById(`${type}-selection-input-button`).onclick = () =>
@@ -65,11 +65,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelector(".tree").addEventListener("scroll", scrollTree);
 });
 
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Delete") onDeleteKey(event);
-  else if (event.key === "Escape") closeModal();
-  else onPreviewKey(event);
-});
+document.addEventListener("keydown", (event) => onShortcut(event));
 
 // Selecting text in a window and releasing the mouse outside of it is a click on the
 // background for the browser, but it must not close the window
@@ -89,19 +85,16 @@ document.addEventListener("click", (event) => {
   closeDropdowns();
 
   const isSelecting = event.shiftKey || event.ctrlKey || event.metaKey;
-  if (!target.closest(".file-container, .modal-background") && !isSelecting) {
-    deselectAll();
-  }
+  const keepsSelection =
+    ".file-container, .modal-background, #selection-bar, .sort-button, .sidebar-backdrop";
+  if (!target.closest(keepsSelection) && !isSelecting) deselectAll();
 });
 
 document.addEventListener("dragstart", (event) => {
   const row = event.target;
   if (!row.matches?.("#all-files-container .file-container")) return;
 
-  if (!isSelected(row)) {
-    deselectAll();
-    row.toggleAttribute("selected", true);
-  }
+  if (!isSelected(row)) setSelectedRows([row]);
 
   const image = createDragImage(row);
   event.dataTransfer.setDragImage(image, 0, 0);
@@ -116,6 +109,10 @@ window.addEventListener("resize", () => {
 
 // When the user goes back or forward in the browser
 window.addEventListener("popstate", () => {
+  if (!confirmDiscard()) {
+    history.pushState({ modal: true }, ""); // The window stays open
+    return;
+  }
   hideModals();
   if (isNotFoundPage() || getPagePath() !== currentPath) reloadFilesRequest();
 });

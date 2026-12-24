@@ -2,7 +2,7 @@
 <html lang="{{ lang }}">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <title>{{ translations["title_html"] }}</title>
     <link rel="icon" href="favicon.ico" />
     {% assets "main_styles" %}
@@ -29,9 +29,19 @@
       </div>
 
       <div class="sidebar">
-        <a href="/logout" style="color: var(--light-text)"
-          >{{ translations["logout_html"] }}</a
-        >
+        <div class="sidebar-top">
+          <a href="/logout" style="color: var(--light-text)"
+            >{{ translations["logout_html"] }}</a
+          >
+          <button
+            class="view-button"
+            id="shortcuts-button"
+            title="{{ translations["shortcuts_title"] }}"
+            aria-label="{{ translations["shortcuts_title"] }}"
+          >
+            <i class="fa fa-keyboard"></i>
+          </button>
+        </div>
 
         <div class="separator"></div>
 
@@ -43,6 +53,10 @@
           <button class="upload-folder" id="create-folder-button">
             <span class="icon-container"><i class="fas fa-folder-plus"></i></span>
             <span>{{ translations["create_folder_html"] }}</span>
+          </button>
+          <button class="upload-file" id="create-file-button">
+            <span class="icon-container"><i class="fas fa-file-alt"></i></span>
+            <span>{{ translations["create_file_html"] }}</span>
           </button>
         </div>
 
@@ -67,11 +81,29 @@
         </div>
       </div>
 
+      <div class="sidebar-backdrop"></div>
+
       <div class="main">
         <div class="main-inner scrollable" id="main-total-div">
           <div class="files" id="main-files-div">
             <!-- Dynamically generated content -->
           </div>
+        </div>
+
+        <div id="selection-bar" hidden>
+          <span id="selection-count" aria-live="polite"></span>
+          <button class="selection-button" id="selection-move" title="{{ translations["move_label"] }}" aria-label="{{ translations["move_label"] }}">
+            <i class="fa fa-folder-tree"></i><span>{{ translations["move_label"] }}</span>
+          </button>
+          <button class="selection-button" id="selection-delete" title="{{ translations["delete_label"] }}" aria-label="{{ translations["delete_label"] }}">
+            <i class="fa fa-trash"></i><span>{{ translations["delete_label"] }}</span>
+          </button>
+          <button class="selection-button" id="selection-all" title="{{ translations["select_all_label"] }}" aria-label="{{ translations["select_all_label"] }}">
+            <i class="fa fa-check-double"></i><span>{{ translations["select_all_label"] }}</span>
+          </button>
+          <button class="selection-button" id="selection-clear" title="{{ translations["deselect_label"] }}" aria-label="{{ translations["deselect_label"] }}">
+            <i class="fa fa-xmark"></i>
+          </button>
         </div>
       </div>
     </div>
@@ -209,6 +241,60 @@
       </div>
     </div>
 
+    <div class="modal-background" id="file-create-modal">
+      <div class="rename-modal">
+        <div class="modal-header">
+          <div class="modal-title">
+            {{ translations["create_file_html"] }}
+          </div>
+          <button
+            class="file-action-button modal-close-button"
+            data-close-modal
+          ></button>
+        </div>
+        <div
+          class="error"
+          style="display: none; margin-bottom: 20px"
+          id="file-create-error"
+        ></div>
+        <input class="rename-modal-input" id="file-create-input" />
+        <button class="modal-save-button" id="file-create-save">
+          {{ translations["ok_button_html"] }}
+        </button>
+      </div>
+    </div>
+
+    <div class="modal-background" id="move-modal">
+      <div class="rename-modal">
+        <div class="modal-header">
+          <div class="modal-title" id="move-title"></div>
+          <button
+            class="file-action-button modal-close-button"
+            data-close-modal
+          ></button>
+        </div>
+        <div id="move-pathbar"></div>
+        <div class="files modal-upload scrollable" id="move-folders"></div>
+        <button class="modal-save-button" id="move-save">{{ translations["move_here_html"] }}</button>
+        <button class="modal-save-button" data-close-modal>
+          {{ translations["cancel_button_html"] }}
+        </button>
+      </div>
+    </div>
+
+    <div class="modal-background" id="shortcuts-modal">
+      <div class="rename-modal">
+        <div class="modal-header">
+          <div class="modal-title">{{ translations["shortcuts_title"] }}</div>
+          <button
+            class="file-action-button modal-close-button"
+            data-close-modal
+          ></button>
+        </div>
+        <div class="scrollable" id="shortcuts-list" tabindex="-1"></div>
+      </div>
+    </div>
+
     <div class="modal-background" id="view-file-modal">
       <div
         class="view-modal"
@@ -229,6 +315,8 @@
           >
             <i class="fa fa-magnifying-glass-plus"></i>
           </button>
+          <button class="view-button view-save" id="view-file-save">{{ translations["save_label"] }}</button>
+          <button class="view-button" id="view-file-edit"><i class="fa"></i></button>
           <button
             class="view-button"
             id="view-file-download"

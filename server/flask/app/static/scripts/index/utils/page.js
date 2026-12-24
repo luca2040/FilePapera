@@ -89,8 +89,3 @@ function showError(error) {
   const delay = error.status === 0 ? 1000 : 0;
   setTimeout(() => alert(`${TRANSLATIONS.problem_occurred} ${error.message}`), delay);
 }
-
-// Check if this is touch so disable the multiple selected files
-function isTouchDevice() {
-  return "ontouchstart" in window || navigator.maxTouchPoints > 0;
-}

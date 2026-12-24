@@ -83,10 +83,12 @@ export function mockServer(handlers = {}) {
     return { route: pathname, params: Object.fromEntries(searchParams) };
   };
 
+  const isJSON = ({ headers }) => headers?.["Content-Type"] === "application/json";
+
   vi.stubGlobal("fetch", async (url, options = {}) => {
     const { status, body } = await handle({
       ...parse(url),
-      data: options.body && JSON.parse(options.body),
+      data: isJSON(options) ? JSON.parse(options.body) : options.body,
       options,
     });
     return {
@@ -94,6 +96,9 @@ export function mockServer(handlers = {}) {
       status,
       json: async () => body,
       text: async () => (typeof body === "string" ? body : JSON.stringify(body)),
+      // A body that is not a string is made of the bytes of a file
+      arrayBuffer: async () =>
+        typeof body === "string" ? new TextEncoder().encode(body) : body,
     };
   });
 

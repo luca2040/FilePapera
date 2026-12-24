@@ -28,12 +28,26 @@ function createFolder(path, name) {
   return requestJSON(createUrl("/new/folder", { path, name }), { method: "POST" });
 }
 
+// Error types: 1 invalid name, 2 already exists
+function createFile(path, name) {
+  return requestJSON(createUrl("/new/file", { path, name }), { method: "POST" });
+}
+
+// Replaces the content of an existing file. Returns {size: int}
+function saveText(path, text) {
+  return requestJSON(createUrl("/edit", { path }), {
+    method: "POST",
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+    body: text,
+  });
+}
+
 function getDownloadUrl(path, params = {}) {
   return createUrl("/download", { filepath: path, ...params });
 }
 
-async function loadText(path) {
-  return (await request(getDownloadUrl(path))).text();
+async function loadContent(path) {
+  return (await request(getDownloadUrl(path))).arrayBuffer();
 }
 
 // Checks if the files are already on the server, and if there is enough space for them.

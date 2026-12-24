@@ -1,8 +1,17 @@
 // Preview of the files: which ones can be opened, and how their content is shown.
 // The window around them is in ui/previewWindow.js
 
-const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "gif", "bmp", "svg", "webp", "ico"];
-const TEXT_EXTENSIONS = ["txt", "gitignore"];
+const EXTENSIONS = {
+  markdown: ["md", "markdown"],
+  pdf: ["pdf"],
+  image: "jpg jpeg jfif png apng gif bmp svg webp avif ico".split(" "),
+  video: "mp4 m4v webm mov mkv ogv".split(" "),
+  audio: "mp3 m4a aac wav ogg oga opus flac".split(" "),
+  text: (
+    "txt text log csv tsv srt vtt rst env conf cfg config properties lock " +
+    "gitignore gitattributes gitmodules dockerignore editorconfig npmrc htaccess"
+  ).split(" "),
+};
 
 const MB = 1024 * 1024;
 
@@ -13,7 +22,11 @@ const PREVIEW_MAX_SIZES = {
   code: MB,
   image: 50 * MB,
   pdf: 500 * MB,
+  video: Infinity, // Only the part that is being watched is loaded
+  audio: Infinity,
 };
+
+const EDITABLE_TYPES = ["markdown", "text", "code"];
 
 function getFileExtension(name) {
   return name.includes(".") ? name.split(".").pop().toLowerCase() : "";
@@ -32,18 +45,17 @@ function getCodeLanguage(name) {
 // Returns null if the file can't be opened
 function getPreviewType({ name, size }) {
   const extension = getFileExtension(name);
-  let type;
+  let type = Object.keys(EXTENSIONS).find((key) => EXTENSIONS[key].includes(extension));
 
-  if (extension === "md") type = "markdown";
-  else if (extension === "pdf") type = "pdf";
-  else if (TEXT_EXTENSIONS.includes(extension)) type = "text";
-  else if (IMAGE_EXTENSIONS.includes(extension)) type = "image";
-  else if (getCodeLanguage(name)) type = "code";
+  if (!type && getCodeLanguage(name)) type = "code";
+  // Files like LICENSE. If the content is something else, displayText tells it
+  if (!type && !extension) type = "text";
 
   return type && size <= PREVIEW_MAX_SIZES[type] ? type : null;
 }
 
-function openPreview(element) {
+// edit: to open a text file directly in the editor
+function openPreview(element, { edit = false } = {}) {
   const type = getPreviewType(element);
   if (!type) return;
 
@@ -54,7 +66,8 @@ function openPreview(element) {
 
   if (type === "image") displayImage(element, content);
   else if (type === "pdf") displayPdf(element, content);
-  else return displayText(element, type, content);
+  else if (type === "video" || type === "audio") displayMedia(element, type, content);
+  else return displayText(element, type, content, edit);
 }
 
 function displayImage({ path, name }, content) {
@@ -98,16 +111,59 @@ function displayPdf({ path, name }, content) {
   content.append(frame);
 }
 
-async function displayText({ path, name }, type, content) {
+function displayMedia({ path }, type, content) {
+  const media = createElement(type);
+  media.controls = true;
+  media.preload = "metadata";
+
+  media.onloadedmetadata = () => {
+    if (!media.isConnected) return;
+    if (media.videoWidth) {
+      setPreviewShape({ width: media.videoWidth, height: media.videoHeight });
+    }
+    hidePreviewLoader(content);
+  };
+  // The browser may not know the format
+  media.onerror = () => showPreviewMessage(content, TRANSLATIONS.error_playing_file);
+  media.src = getDownloadUrl(path);
+  content.append(media);
+}
+
+// Returns null if it's not a text
+function decodeText(buffer) {
   let text;
+  let isEditable = true;
   try {
-    text = await loadText(path);
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer);
+  } catch (_) {
+    // An old encoding. It can be shown, but it would be damaged by saving it as utf-8
+    text = new TextDecoder("windows-1252").decode(buffer);
+    isEditable = false;
+  }
+  return text.includes("\0") ? null : { text, isEditable };
+}
+
+async function displayText(element, type, content, edit) {
+  const { path, name } = element;
+  let decoded;
+  try {
+    decoded = decodeText(await loadContent(path));
   } catch (error) {
     console.error(error);
     showPreviewMessage(content, TRANSLATIONS.error_loading_file);
     return;
   }
+  if (!content.isConnected) return;
+  if (!decoded) {
+    showPreviewMessage(content, TRANSLATIONS.not_a_text);
+    return;
+  }
 
+  const startEditor = () => openEditor(element, type, decoded.text);
+  if (decoded.isEditable) allowEditing(startEditor);
+  if (edit) return startEditor();
+
+  const text = decoded.text.replace(/^\ufeff/, "");
   if (type === "text") {
     content.replaceChildren(text);
   } else if (type === "code") {
@@ -128,9 +184,12 @@ async function displayText({ path, name }, type, content) {
 }
 
 function createLineNumbers(text) {
-  // The last line break doesn't start a new line
-  const count = text.replace(/\n$/, "").split("\n").length;
   const numbers = createElement("div", "view-lines");
-  numbers.dataset.lines = Array.from({ length: count }, (_, i) => i + 1).join("\n");
+  // The last line break doesn't start a new line
+  setLineNumbers(numbers, text.replace(/\n$/, "").split("\n").length);
   return numbers;
+}
+
+function setLineNumbers(numbers, count) {
+  numbers.dataset.lines = Array.from({ length: count }, (_, i) => i + 1).join("\n");
 }

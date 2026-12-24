@@ -12,9 +12,11 @@ This is a file upload server where you can upload files.
 
 It also supports uploading multiple files at once, uploading folders and uploading files and folders by drag-and-drop.<br/>
 
+Files can be selected and moved with the mouse, by touch (long press to select) or with the keyboard: press `?` to see all the shortcuts.
+
 ---
 
-File preview is supported for the most used file types like images, PDF, text files, programming languages, markdown:
+File preview is supported for the most used file types like images, videos, audio, PDF, text files, programming languages, markdown. Text files can also be created and edited:
 
 ![Example](https://github.com/user-attachments/assets/23240c12-9cec-4eeb-8768-9441c3dabf1b)
 
