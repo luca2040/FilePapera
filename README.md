@@ -1,37 +1,44 @@
+<h1 align="center">
+  <img src="server/flask/app/static/icons/logo.svg" alt="FilePapera" width="460" />
+</h1>
+
 <p align="center">
-<img src="https://github.com/user-attachments/assets/7fd9bd1e-904c-4380-b5d0-d02d40ba9cfc" 
-        alt="FilePapera"
-        style="display: block; margin: 0 auto" />
+  A file server for one person, to host at home: upload, browse and share your files from any browser.
 </p>
 
-## Simple file upload server
+![The list of the files, during an upload](docs/files.jpg)
 
-This is a file upload server where you can upload files.
+## Features
 
-[Example](https://github.com/user-attachments/assets/032156b3-efc5-430f-9422-d975f5efb780)
+- **Uploads of any size**: files and whole folders, also by drag and drop. Large files are sent in chunks, and every file is checked when it arrives
+- **Sync of folders**: when a dropped folder is already on the server, it can be made the same as the new one. What is not in it anymore is deleted at the end, after showing the list
+- **Preview** of images, videos, audio, PDF, markdown and code, with an editor for the text files
+- **Public links**, to send a file or a folder to somebody without an account. Each one works for a single download
+- **WebDAV**, to open the files as [a disk of the computer](#webdav)
+- **Made for mouse, touch and keyboard**: hold a file to select it on a phone, or press `?` to see all the shortcuts
+- **Smoke** in the background, that follows the mouse and the files. It turns itself off on slow devices, and there is a button to do it by hand
 
-It also supports uploading multiple files at once, uploading folders and uploading files and folders by drag-and-drop.<br/>
-When a dropped folder is already on the server, and there it has other files too, it can be synced: the files are replaced, and when everything is uploaded the ones that are not in the new folder are deleted.<br/>
+| | |
+| :-: | :-: |
+| ![Files dragged over the page](docs/drop.jpg) | ![The window with the uploads](docs/upload.jpg) |
+| Drop the files anywhere | Follow every upload |
+| ![Preview of a photo](docs/preview.jpg) | ![Preview of a python file](docs/code.jpg) |
+| Look at the photos | Read and edit the code |
 
-Files can be selected and moved with the mouse, by touch (long press to select) or with the keyboard: press `?` to see all the shortcuts.
+## Installation
 
----
+The server is a Docker image, behind nginx. It needs three files:
 
-File preview is supported for the most used file types like images, videos, audio, PDF, text files, programming languages, markdown. Text files can also be created and edited:
+```
+compose.yml
+config/
+  .env
+  nginx.conf
+```
 
-![Example](https://github.com/user-attachments/assets/23240c12-9cec-4eeb-8768-9441c3dabf1b)
-
-A file or folder can be sent to somebody without an account with a public link, that works for only one download. The files can also be opened as a disk of the computer, with [WebDAV](#webdav).
-
-## Usage
-
-You can run this server by using the docker image.<br/>
-The uploads folder path can be configured in the `compose.yml` file.<br/><br/>
-`compose.yml`:<br/>
+**1.** Create `compose.yml`. The files are saved in the `uploads` folder next to it, unless you change its path here:
 
 ```yaml
-version: "3.7"
-
 services:
   upload_server:
     image: ghcr.io/luca2040/filepapera:latest
@@ -61,7 +68,40 @@ services:
       # - ./certs:/etc/nginx/certs:ro
 ```
 
-`config/nginx.conf`:<br/>
+**2.** Create `config/.env`, with the settings:
+
+```sh
+# Upload folder in the container
+UPLOAD_FOLDER=/app/uploads
+# Max storage in bytes, this is around 10GB
+MAX_STORAGE=10000000000
+
+# Used to sign the sessions: who knows it can log in without password.
+# Create your own with: openssl rand -hex 32
+FLASK_SECRET_KEY=example_key
+# Username
+USERNAME=admin
+# Password hash (this is "example"). The README explains how to create your own.
+# Keep the single quotes, or the parts after the $ would be read as variables
+PASSWORD_HASH='scrypt:32768:8:1$NIXNHOPdOy3NcnBY$c353daa678cc508c43b7898a81f12488b372d96391238ad01c6d3e9a8bcc9aed3f2e40022fbdea7f698c18ee5e6aa673952c8a26dea6e67900f7bf6142656a8a'
+
+# The uploaded files can also be opened as a disk with WebDAV, at /dav. "false" disables it
+WEBDAV=true
+
+# Default language for the whole server (when multi user will be there then each user will have configurable language)
+DEFAULT_LANG=en
+```
+
+**Change the secret key and the password before using the server**: the ones above are public. This command asks for a password and prints the `PASSWORD_HASH` line to copy in `config/.env`:
+
+```sh
+docker run --rm -it --pull always ghcr.io/luca2040/filepapera:latest python hash_password.py
+```
+
+**3.** Create `config/nginx.conf`:
+
+<details>
+<summary>Show the file</summary>
 
 ```nginx
 events{}
@@ -132,47 +172,19 @@ http{
 }
 ```
 
-`config/.env`:<br/>
+</details>
 
-```sh
-# Upload folder in the container
-UPLOAD_FOLDER=/app/uploads
-# Max storage in bytes, this is around 10GB
-MAX_STORAGE=10000000000
-
-# Used to sign the sessions: who knows it can log in without password.
-# Create your own with: openssl rand -hex 32
-FLASK_SECRET_KEY=example_key
-# Username
-USERNAME=admin
-# Password hash (this is "example"). The README explains how to create your own.
-# Keep the single quotes, or the parts after the $ would be read as variables
-PASSWORD_HASH='scrypt:32768:8:1$NIXNHOPdOy3NcnBY$c353daa678cc508c43b7898a81f12488b372d96391238ad01c6d3e9a8bcc9aed3f2e40022fbdea7f698c18ee5e6aa673952c8a26dea6e67900f7bf6142656a8a'
-
-# The uploaded files can also be opened as a disk with WebDAV, at /dav. "false" disables it
-WEBDAV=true
-
-# Default language for the whole server (when multi user will be there then each user will have configurable language)
-DEFAULT_LANG=en
-```
-
-**Change the secret key and the password before using the server**: the ones above are public. This command asks for a password and prints the `PASSWORD_HASH` line to copy in `config/.env`:
-
-```sh
-docker run --rm -it --pull always ghcr.io/luca2040/filepapera:latest python hash_password.py
-```
-
-The server doesn't run as root, but as the user with id 1000, which has to be the owner of the uploads folder. On Linux, before starting it:
+**4.** On Linux, create the uploads folder. The server doesn't run as root, but as the user with id 1000, which has to be its owner:
 
 ```sh
 mkdir -p uploads
 sudo chown -R 1000:1000 uploads
 ```
 
-The template above lives in `server/config/.env.example`. Copy it to `server/config/.env` before running:
+**5.** Start it, then open `http://localhost`, or the address of the server from another device:
 
 ```sh
-cp server/config/.env.example server/config/.env
+docker compose up -d
 ```
 
 ### HTTPS
@@ -206,7 +218,12 @@ The files are also at `/dav`, for example `http://192.168.1.10/dav`, with the sa
 
 Finder also saves its own hidden files (`.DS_Store` and `._name`). The site shows them only with the "Show hidden files" button and leaves them out of the downloaded folders, but they use a bit of space. Other WebDAV programs can see them.
 
-### Updating from an older version
+### Updating
+
+```sh
+docker compose pull
+docker compose up -d
+```
 
 If the server doesn't start after an update, the reason is in `docker compose logs upload_server`. Installations older than January 2027 need two changes:
 
@@ -215,37 +232,37 @@ If the server doesn't start after an update, the reason is in `docker compose lo
 
 WebDAV and public links also need the current version of `config/nginx.conf`: with an older one, files over 20 MB can't be saved with WebDAV.
 
----
-
 ## Development
 
-### Running with hot reload
-
-From `server/`, the whole `flask` folder is mounted into the container, so any edit to Python, JS, CSS or templates is picked up without rebuilding:
+Create the settings once, then start the server from the `server` folder:
 
 ```sh
+cp server/config/.env.example server/config/.env
+cd server
 docker compose up --build
 ```
 
-To create a password hash, use `docker compose run --rm upload_server python hash_password.py`.
+It's on `localhost:5000`, with username `admin` and password `example`. To create another password hash, use `docker compose run --rm upload_server python hash_password.py`.
 
-The server is exposed on `localhost:5000`. Python files trigger a Flask reload, while JS/CSS bundles are rebuilt automatically by Flask-Assets (with hash-versioned URLs, so no browser cache busting is needed).
+The whole `flask` folder is mounted in the container, so there is no need to rebuild after a change: Python files restart the server, and the JS and CSS bundles are created again when the page is loaded. Only the translations need a restart.
 
 ### Tests
 
-Backend (pytest, runs inside the same Docker image as the server):
+The backend tests (pytest) run in the same Docker image as the server, from the `server` folder:
 
 ```sh
-# from server/
 docker compose run --rm test
 ```
 
-Frontend (vitest + jsdom):
+The frontend ones (vitest and jsdom), from the root of the repository:
 
 ```sh
-# from the repository root
 npm install
 npm test
 ```
 
-For a watch loop while editing: `npm run test:watch`.
+`npm run test:watch` runs them again after every change.
+
+## License
+
+See [LICENSE.md](LICENSE.md). The font of the site is [Figtree](server/flask/app/static/fonts/figtree-license.txt), with the SIL Open Font License.

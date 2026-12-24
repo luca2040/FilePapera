@@ -50,6 +50,13 @@ def test_main_bundle_contains_every_script(auth_client, app):
         assert all(f"function {name}(" in bundle for name in names), script
 
 
+def test_pages_have_the_logo_and_the_icon(client):
+    page = client.get("/login").get_data(as_text=True)
+    assert 'src="/static/icons/logo.svg"' in page
+    assert 'href="/favicon.ico"' in page  # For the browsers that can't use the svg
+    assert 'href="/static/icons/favicon.svg"' in page
+
+
 @pytest.mark.parametrize("lang, title", [("en", "New folder"), ("it", "Nuova cartella")])
 def test_index_language(auth_client, lang, title):
     page = auth_client.get(f"/index?lang={lang}").get_data(as_text=True)
@@ -61,6 +68,8 @@ def test_index_language(auth_client, lang, title):
     "path",
     [
         "/favicon.ico",
+        "/static/icons/favicon.svg",
+        "/static/icons/logo.svg",
         "/static/gen/fa-solid-900.woff2",
         "/static/gen/fa-solid-900.ttf",
     ],

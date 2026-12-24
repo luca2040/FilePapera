@@ -4,7 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ translations["title_html_login"] }}</title>
-    <link rel="icon" href="favicon.ico" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="{{ url_for('static', filename='icons/favicon.svg') }}" type="image/svg+xml" />
     {% assets "main_styles" %}
     <link rel="stylesheet" href="{{ ASSET_URL }}" />
     {% endassets %} {% assets "external_styles" %}
@@ -14,7 +15,7 @@
   <body>
     <main class="cover">
       <form class="window small" method="POST" data-smoke-figure="above">
-        <img src="{{ url_for('static', filename='icons/name_icon.png') }}" alt="{{ translations["title_html"] }}" class="logo" />
+        <img src="{{ url_for('static', filename='icons/logo.svg') }}" alt="{{ translations["title_html"] }}" class="logo" />
         {% with messages = get_flashed_messages(with_categories=true) %} {% for
         category, message in messages %}
         <div class="error" role="alert">

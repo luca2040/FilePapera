@@ -82,6 +82,8 @@ The container runs uWSGI behind nginx, unless `ENV=development`, which runs the 
 
 **Styles** (`static/styles`, one bundle in the order of `assets.py`): `style.css` has the variables, the controls and the structure of the page; `files.css`, `windows.css`, `uploads.css` and `preview.css` the rest. Green is for actions and progress, purple for where the user is (selection, open folder, focus, drop targets). Glass surfaces use `--glass-dense` and `--glass-blur`. The blur works only if no element around them has an opacity below 1, also during an animation; screenshots of the Firefox tool don't show it, the ones of Chromium do.
 
+**Logo** (`static/icons`): `logo.svg` is also the one of the README, and `favicon.svg` is its duck alone: a change to the duck goes in both, and in `favicon.ico` (16, 32 and 48 px), for the browsers that can't use the svg. The README screenshots in `docs/` show made-up files.
+
 **Smoke in the background** (`scripts/smoke`): a fluid simulation in WebGL 2. `simulation.js` runs the passes of `shaders.js`; `smoke.js` decides when it runs (`canSmokeRun()`) and what goes in it: the mouse, scrolling, dragged files, uploads (`feedSmoke()`), added or deleted files (`puffSmoke()`). The smoke of these events has its own channels in the texture, because it's much brighter than the one that is always behind the text. It's only a decoration: it lowers its quality and then turns itself off when frames are slow, and the page must work without it. After 25 seconds without input it takes the shape drawn by `figure.js`, in the element with `data-smoke-figure`, and 30 seconds later it stops until the next input.
 
 File names can contain anything: build the DOM with `createElement()` from `page.js` (strings become text), never with `innerHTML`.

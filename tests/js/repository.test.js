@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const read = (path) => readFileSync(path, "utf8");
@@ -11,6 +11,13 @@ describe("files that have to be kept the same", () => {
       expect(read("README.md")).toContain(read(path).trim());
     }
   );
+
+  it("the images and the files linked by the README exist", () => {
+    const links = [...read("README.md").matchAll(/\]\(([^)#:]+)\)|src="([^":]+)"/g)];
+    const paths = links.map(([, link, image]) => link ?? image);
+    expect(paths.length).toBeGreaterThan(5);
+    expect(paths.filter((path) => !existsSync(path))).toEqual([]);
+  });
 
   it("every language has the same texts", () => {
     const [en, it] = ["en", "it"].map(readTranslations);
